@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Remi Pi — Debug Console</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 16px; background:#f6f4ef; color:#222; }
+  h1 { font-size: 18px; }
+  fieldset { border: 1px solid #bbb; border-radius: 8px; margin-bottom: 12px; }
+  button { margin: 2px; padding: 6px 10px; border-radius: 6px; border: 1px solid #888; background:#fff; cursor:pointer; }
+  button:hover { background:#eee; }
+  #log { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; background:#111; color:#9fe89f; padding:10px; border-radius:8px; height:260px; overflow:auto; }
+  .tile { display:inline-block; border:1px solid #999; border-radius:6px; padding:4px 7px; margin:2px; background:#fff; cursor:pointer; font-weight:600; }
+  .tile.red{color:#c0392b} .tile.yellow{color:#b8860b} .tile.blue{color:#2364aa} .tile.black{color:#111}
+  .tile.selected{outline:3px solid #7bd} 
+  .zone{margin:6px 0}
+</style>
+</head>
+<body>
+<h1>Remi Pi — Debug Console (Phase 5)</h1>
+
+<fieldset>
+  <legend>Connection</legend>
+  <button onclick="createTable(2)">Create table (2p)</button>
+  <button onclick="createTable(4)">Create table (4p)</button>
+  <input id="tableId" placeholder="tableId">
+  <button onclick="join()">Join</button>
+  <span id="who"></span>
+</fieldset>
+
+<fieldset>
+  <legend>Actions</legend>
+  <button onclick="act({action:'draw'})">Draw</button>
+  <button onclick="act({action:'takeChain'})">Take chain</button>
+  <button onclick="discardSelected()">Discard selected</button>
+  <button onclick="meldSelected()">Meld selected (one formation, in order)</button>
+</fieldset>
+
+<fieldset>
+  <legend>My hand (click to select, order matters for runs)</legend>
+  <div id="hand" class="zone"></div>
+  <legend>Table</legend>
+  <div id="tableZone" class="zone"></div>
+  <legend>Chain (last 8)</legend>
+  <div id="chainZone" class="zone"></div>
+  <div id="info" class="zone"></div>
+</fieldset>
+
+<div id="log"></div>
+
+<script>
+let ws, tableId, token, seat, selected = [];
+
+function log(x){ const el=document.getElementById('log'); el.textContent += x + "\n"; el.scrollTop = el.scrollHeight; }
+function connect(cb){
+  if (ws && ws.readyState === 1) return cb();
+  ws = new WebSocket(`ws://${location.host}`);
+  ws.onopen = cb;
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'tableCreated'){ document.getElementById('tableId').value = m.tableId; log('table ' + m.tableId); }
+    if (m.type === 'joined'){ tableId=m.tableId; token=m.token; seat=m.seat;
+      document.getElementById('who').textContent = ` seat ${seat} @ ${tableId}`; log('joined as seat ' + m.seat); }
+    if (m.type === 'error'){ log('ERROR: ' + m.message); }
+    if (m.type === 'state'){ render(m.view); }
+  };
+}
+function sendMsg(m){ connect(()=> ws.send(JSON.stringify(m))); }
+function createTable(n){ sendMsg({type:'createTable', playerCount:n, options:{refusalAllowed:true, pairExchange:false}}); }
+function join(){ sendMsg({type:'joinTable', tableId: document.getElementById('tableId').value.trim()}); }
+function act(a){ sendMsg({type:'action', tableId, token, ...a}); }
+function discardSelected(){ if(selected.length!==1) return log('select exactly 1 tile'); act({action:'discard', tileId:selected[0]}); selected=[]; }
+function meldSelected(){ if(selected.length<3) return log('select 3+ tiles in placement order'); act({action:'meld', groups:[selected.slice()]}); selected=[]; }
+
+function tileHtml(t, clickable){
+  const label = t.isJoker ? 'J' : t.number;
+  const cls = 'tile ' + (t.color||'') + (selected.includes(t.id)?' selected':'');
+  return `<span class="${cls}" ${clickable?`onclick="toggle('${t.id}')"`:''}>${label}</span>`;
+}
+function toggle(id){
+  const i = selected.indexOf(id);
+  if (i>=0) selected.splice(i,1); else selected.push(id);
+  if (lastView) render(lastView);
+}
+let lastView=null;
+function render(v){
+  lastView = v;
+  const me = v.players ? v.players[v.seat] : null;
+  document.getElementById('hand').innerHTML = me && me.hand ? me.hand.map(t=>tileHtml(t,true)).join('') : '';
+  document.getElementById('tableZone').innerHTML = (v.table||[]).map(f =>
+    `#${f.index} (p${f.owner}, ${f.type}): ` + f.tiles.map(t=>tileHtml(t,false)).join('')).join('<br>');
+  document.getElementById('chainZone').innerHTML = (v.chain||[]).slice(-8).map(c=>tileHtml(c.tile,false)).join('');
+  document.getElementById('info').textContent =
+    `state=${v.state} | current=p${v.currentPlayer} | phase=${v.phase} | round=${v.round} | stock=${v.stockCount}` +
+    (v.legalActions ? ` | legal: ${v.legalActions.join(', ')}` : '') +
+    (v.winner!==undefined && v.winner!==null ? ` | WINNER p${v.winner}` : '');
+  if (v.scores) log('SCORES: ' + JSON.stringify(v.scores));
+}
+</script>
+</body>
+</html>

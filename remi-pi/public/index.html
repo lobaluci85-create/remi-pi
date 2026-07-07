@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>REMI PI</title>
+<style>
+  :root{
+    --felt:#2e5c48; --felt-dark:#22453a; --felt-line:#3d7259;
+    --wood:#8a5a33; --wood-dark:#66401f; --wood-light:#a97748;
+    --tile:#f7f1e3; --tile-edge:#d8cfba; --tile-shadow:rgba(0,0,0,.35);
+    --red:#c03328; --yellow:#b8860b; --blue:#23589c; --black:#1d1d1d;
+    --pi:#7b4fb5; --ink:#f2efe6; --muted:#bcd2c7;
+    --ok:#3f9d6b; --warn:#d9a13b; --danger:#c05340;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;}
+  body{
+    font-family:-apple-system,"SF Pro Text",system-ui,Segoe UI,Roboto,sans-serif;
+    background:radial-gradient(120% 90% at 50% 30%, var(--felt) 0%, var(--felt-dark) 100%);
+    color:var(--ink); overflow:hidden; touch-action:manipulation;
+  }
+  .screen{position:fixed;inset:0;display:none;flex-direction:column}
+  .screen.active{display:flex}
+
+  /* ---------- Lobby ---------- */
+  #lobby{align-items:center;justify-content:center;gap:22px;padding:24px;text-align:center}
+  .brand{font-family:Georgia,"Times New Roman",serif;letter-spacing:.14em;font-weight:700;
+    font-size:44px;color:var(--ink)}
+  .brand b{color:var(--pi)}
+  .brand small{display:block;font-family:inherit;font-size:12px;letter-spacing:.34em;color:var(--muted);margin-top:6px;font-weight:400}
+  .panel{background:rgba(0,0,0,.25);border:1px solid var(--felt-line);border-radius:14px;padding:18px;width:min(340px,90vw);display:flex;flex-direction:column;gap:10px}
+  .btn{border:0;border-radius:10px;padding:13px 14px;font-size:15px;font-weight:600;cursor:pointer;background:#efe9da;color:#243b31}
+  .btn.primary{background:var(--pi);color:#fff}
+  .btn.ghost{background:transparent;border:1px solid var(--felt-line);color:var(--ink)}
+  .btn:disabled{opacity:.38;cursor:default}
+  input{border:1px solid var(--felt-line);border-radius:10px;padding:12px;background:rgba(255,255,255,.06);color:var(--ink);font-size:15px;text-align:center;letter-spacing:.1em}
+  .lang{position:fixed;top:14px;right:14px}
+
+  /* ---------- Game layout ---------- */
+  #game{gap:0}
+  header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;font-size:12px;color:var(--muted)}
+  header .hbrand{font-family:Georgia,serif;letter-spacing:.12em;font-weight:700;color:var(--ink)}
+  header .hbrand b{color:var(--pi)}
+  #opps{display:flex;gap:8px;justify-content:center;padding:2px 10px 8px}
+  .opp{background:rgba(0,0,0,.25);border:1px solid var(--felt-line);border-radius:12px;padding:6px 10px;
+    display:flex;align-items:center;gap:8px;font-size:12px;min-width:86px;position:relative}
+  .opp .av{width:26px;height:26px;border-radius:50%;background:var(--wood);display:flex;align-items:center;justify-content:center;font-weight:700}
+  .opp.turn{outline:2px solid var(--warn)}
+  .opp.gone{opacity:.4}
+  .opp .meld-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);position:absolute;top:6px;right:6px;display:none}
+  .opp.melded .meld-dot{display:block}
+
+  #board{flex:1;overflow-y:auto;padding:4px 10px 8px;display:flex;flex-direction:column;gap:8px}
+  .zone-label{font-size:10px;letter-spacing:.2em;color:var(--muted);text-transform:uppercase;margin:2px 2px 0}
+  #formations{display:flex;flex-direction:column;gap:6px;min-height:34px}
+  .formation{display:flex;gap:3px;align-items:center;background:rgba(0,0,0,.16);border-radius:10px;padding:5px 7px;width:max-content;max-width:100%;overflow-x:auto}
+  .formation .fowner{font-size:10px;color:var(--muted);margin-right:4px;white-space:nowrap}
+
+  #centerRow{display:flex;align-items:center;gap:12px;justify-content:center;padding:4px 0}
+  .stock{width:52px;height:68px;border-radius:9px;background:repeating-linear-gradient(135deg,#5a4630 0 6px,#4c3a26 6px 12px);
+    border:2px solid #3c2d1c;display:flex;align-items:center;justify-content:center;font-weight:800;color:#e9ddc0;box-shadow:0 3px 8px var(--tile-shadow)}
+  .trumpwrap{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10px;color:var(--muted)}
+  .trumpwrap .tile{transform:rotate(90deg);margin:8px 0}
+  #chain{display:flex;gap:4px;overflow-x:auto;padding:6px 2px;min-height:64px;align-items:center}
+  #chain .tile{flex:0 0 auto}
+  #chain .tile.last{outline:3px solid var(--warn)}
+
+  /* ---------- Tiles ---------- */
+  .tile{
+    width:44px;height:60px;border-radius:8px;background:linear-gradient(180deg,#fbf6ea, var(--tile));
+    border:1px solid var(--tile-edge);box-shadow:0 2px 5px var(--tile-shadow), inset 0 1px 0 #fff;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    font-weight:800;font-size:22px;user-select:none;position:relative;
+  }
+  .tile.sm{width:32px;height:44px;font-size:16px;border-radius:6px}
+  .tile.red{color:var(--red)} .tile.yellow{color:var(--yellow)}
+  .tile.blue{color:var(--blue)} .tile.black{color:var(--black)}
+  .tile.joker{color:var(--pi)}
+  .tile .pip{font-size:9px;line-height:1;opacity:.55;position:absolute;bottom:5px}
+  .tile.selected{transform:translateY(-10px);outline:3px solid var(--pi)}
+  .tile .ord{position:absolute;top:-7px;right:-7px;background:var(--pi);color:#fff;font-size:10px;
+    width:16px;height:16px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+  .tile.staged{opacity:.28}
+  .tile.dragging{opacity:.85;transform:scale(1.08);z-index:30}
+
+  /* ---------- Staging tray ---------- */
+  #staging{display:none;gap:6px;padding:6px 10px;align-items:center;overflow-x:auto;background:rgba(0,0,0,.28);border-top:1px solid var(--felt-line)}
+  #staging.on{display:flex}
+  .staged-group{display:flex;gap:2px;background:rgba(255,255,255,.07);border-radius:8px;padding:4px}
+
+  /* ---------- Actions ---------- */
+  #actions{display:flex;gap:6px;padding:8px 10px;flex-wrap:wrap;justify-content:center;background:rgba(0,0,0,.18)}
+  #actions .btn{padding:10px 12px;font-size:13px;flex:0 1 auto}
+  #timerbar{height:4px;background:rgba(255,255,255,.14)}
+  #timerbar i{display:block;height:100%;background:var(--warn);width:100%;transition:width 1s linear}
+
+  /* ---------- Rack (signature) ---------- */
+  #rack{
+    background:linear-gradient(180deg,var(--wood-light) 0%, var(--wood) 22%, var(--wood-dark) 100%);
+    border-top:3px solid #55351a; padding:10px 8px calc(12px + env(safe-area-inset-bottom));
+    box-shadow:0 -6px 18px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.25);
+  }
+  #rackTiles{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;min-height:64px}
+  #rackTools{display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;font-size:11px;color:#f3e6d2}
+  #rackTools .btn{padding:6px 10px;font-size:12px;background:rgba(0,0,0,.28);color:#f3e6d2}
+
+  /* ---------- Modals / toast ---------- */
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:20px;z-index:50}
+  .modal.on{display:flex}
+  .modal .panel{max-height:82vh;overflow-y:auto}
+  #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(150px + env(safe-area-inset-bottom));
+    background:#1e1e1e;color:#ffd9d0;border:1px solid var(--danger);padding:10px 14px;border-radius:10px;
+    font-size:13px;display:none;z-index:60;max-width:88vw}
+  table.scores{width:100%;border-collapse:collapse;font-size:14px}
+  table.scores td,table.scores th{padding:7px 6px;text-align:center;border-bottom:1px solid var(--felt-line)}
+</style>
+</head>
+<body>
+
+<button class="btn ghost lang" id="langBtn" onclick="toggleLang()">RO</button>
+
+<!-- ================= LOBBY ================= -->
+<div class="screen active" id="lobby">
+  <div class="brand">REMI <b>PI</b><small data-i18n="tagline">ROMANIAN RUMMY · ETALAT</small></div>
+  <div class="panel">
+    <button class="btn primary" onclick="createTable(2)" data-i18n="create2">Create table · 2 players</button>
+    <button class="btn primary" onclick="createTable(3)" data-i18n="create3">Create table · 3 players</button>
+    <button class="btn primary" onclick="createTable(4)" data-i18n="create4">Create table · 4 players</button>
+    <input id="joinCode" placeholder="table code" data-i18n-ph="code">
+    <button class="btn" onclick="joinTable()" data-i18n="join">Join table</button>
+    <button class="btn ghost" id="resumeBtn" style="display:none" onclick="resume()" data-i18n="resume">Resume last game</button>
+  </div>
+  <div id="waiting" style="display:none;color:var(--muted)">
+    <span data-i18n="waiting">Waiting for players…</span> <b id="waitCode"></b>
+  </div>
+</div>
+
+<!-- ================= GAME ================= -->
+<div class="screen" id="game">
+  <header>
+    <span class="hbrand">REMI <b>PI</b></span>
+    <span id="tableInfo"></span>
+  </header>
+  <div id="opps"></div>
+  <div id="timerbar"><i id="timerfill"></i></div>
+
+  <div id="board">
+    <div class="zone-label" data-i18n="tableZone">Table</div>
+    <div id="formations"></div>
+    <div id="centerRow">
+      <div class="trumpwrap"><span data-i18n="stock">Stock</span><div class="stock" id="stockCount">–</div></div>
+      <div class="trumpwrap"><span data-i18n="trump">Atu</span><div id="trumpTile"></div></div>
+    </div>
+    <div class="zone-label" data-i18n="chainZone">Discards</div>
+    <div id="chain"></div>
+  </div>
+
+  <div id="staging"></div>
+
+  <div id="actions">
+    <button class="btn" id="btnDraw" onclick="act({action:'draw'})" data-i18n="draw">Draw</button>
+    <button class="btn" id="btnChain" onclick="act({action:'takeChain'})" data-i18n="takeChain">Take last</button>
+    <button class="btn" id="btnStage" onclick="stageSelection()" data-i18n="stage">＋ Formation</button>
+    <button class="btn primary" id="btnMeld" onclick="meldStaged()" data-i18n="meld">Meld</button>
+    <button class="btn" id="btnDiscard" onclick="discardSelected()" data-i18n="discard">Discard</button>
+    <button class="btn ghost" id="btnClear" onclick="clearStaging()" data-i18n="clear">Clear</button>
+    <button class="btn ghost" id="btnBoard" onclick="boardClose()" data-i18n="boardClose">Close from board</button>
+  </div>
+
+  <div id="rack">
+    <div id="rackTools">
+      <span data-i18n="rackHint">Tap = select · Drag = arrange</span>
+      <span>
+        <button class="btn" onclick="sortRuns()">7·8·9</button>
+        <button class="btn" onclick="sortGroups()">7·7·7</button>
+      </span>
+    </div>
+    <div id="rackTiles"></div>
+  </div>
+</div>
+
+<!-- ================= MODALS ================= -->
+<div class="modal" id="mRefusal"><div class="panel">
+  <h3 data-i18n="refTitle">You were dealt 3+ pairs</h3>
+  <p data-i18n="refBody">You may refuse this game. The tiles are reshuffled and the next game counts double.</p>
+  <button class="btn primary" onclick="refuse()" data-i18n="refuse">Refuse the game</button>
+  <button class="btn ghost" onclick="hide('mRefusal')" data-i18n="keep">Keep this hand</button>
+</div></div>
+
+<div class="modal" id="mExchange"><div class="panel">
+  <h3 data-i18n="exTitle">Pair exchange</h3>
+  <p data-i18n="exBody">Select one pair (two identical tiles) below to offer it in the secret exchange — or skip.</p>
+  <div id="exTiles" style="display:flex;flex-wrap:wrap;gap:5px;justify-content:center"></div>
+  <button class="btn primary" id="exMark" onclick="markPair()" data-i18n="mark">Mark this pair</button>
+  <button class="btn ghost" onclick="hide('mExchange')" data-i18n="skip">Skip</button>
+</div></div>
+
+<div class="modal" id="mScores"><div class="panel">
+  <h3 id="scoreTitle"></h3>
+  <table class="scores" id="scoreTable"></table>
+  <button class="btn primary" onclick="location.reload()" data-i18n="again">Back to lobby</button>
+</div></div>
+
+<div id="toast"></div>
+
+<script>
+/* ================= i18n ================= */
+const STR = {
+  en: {
+    tagline:'ROMANIAN RUMMY · ETALAT', create2:'Create table · 2 players', create3:'Create table · 3 players',
+    create4:'Create table · 4 players', join:'Join table', code:'table code', resume:'Resume last game',
+    waiting:'Waiting for players…', tableZone:'Table', chainZone:'Discards', stock:'Stock', trump:'Trump',
+    draw:'Draw', takeChain:'Take last', stage:'＋ Formation', meld:'Meld', discard:'Discard', clear:'Clear',
+    boardClose:'Close from board', rackHint:'Tap = select · Drag = arrange',
+    refTitle:'You were dealt 3+ pairs', refBody:'You may refuse this game. The tiles are reshuffled and the next game counts double.',
+    refuse:'Refuse the game', keep:'Keep this hand',
+    exTitle:'Pair exchange', exBody:'Select one pair (two identical tiles) below to offer it in the secret exchange — or skip.',
+    mark:'Mark this pair', skip:'Skip', again:'Back to lobby',
+    you:'You', winner:'Winner', scores:'Scores', player:'Player', total:'Total',
+    yourTurn:'Your turn', boardPick:'Now tap ONE tile to close with, then press OK.', ok:'OK',
+    needOne:'Select exactly one tile', need3:'Select at least 3 tiles (in run order)',
+    stockEmptyEnd:'Stock finished — game over', youWin:'You win!', abandoned:'Won by abandonment',
+  },
+  ro: {
+    tagline:'REMI ETALAT · PE PI NETWORK', create2:'Creează masă · 2 jucători', create3:'Creează masă · 3 jucători',
+    create4:'Creează masă · 4 jucători', join:'Intră la masă', code:'codul mesei', resume:'Continuă ultimul joc',
+    waiting:'Așteptăm jucători…', tableZone:'Masa', chainZone:'Șirul', stock:'Grămada', trump:'Atu',
+    draw:'Trage', takeChain:'Ia ultima', stage:'＋ Formație', meld:'Etalează', discard:'Aruncă', clear:'Anulează',
+    boardClose:'Închide pe tablă', rackHint:'Atinge = selectezi · Trage = aranjezi',
+    refTitle:'Ai primit 3+ duble', refBody:'Poți refuza jocul. Piesele se reamestecă, iar jocul următor e dublu.',
+    refuse:'Refuz jocul', keep:'Păstrez mâna',
+    exTitle:'Schimbul de duble', exBody:'Alege o dublă (două piese identice) pentru schimbul secret — sau sari peste.',
+    mark:'Marchează dubla', skip:'Sar peste', again:'Înapoi la lobby',
+    you:'Tu', winner:'Câștigător', scores:'Punctaj', player:'Jucător', total:'Total',
+    yourTurn:'E rândul tău', boardPick:'Atinge O piesă de închidere, apoi apasă OK.', ok:'OK',
+    needOne:'Selectează exact o piesă', need3:'Selectează minim 3 piese (în ordinea suitei)',
+    stockEmptyEnd:'S-a terminat grămada — joc încheiat', youWin:'Ai câștigat!', abandoned:'Câștig prin abandon',
+  }
+};
+let lang = localStorage.getItem('remi.lang') || 'en';
+function t(k){ return (STR[lang][k] ?? STR.en[k] ?? k); }
+function applyLang(){
+  document.querySelectorAll('[data-i18n]').forEach(el => el.textContent = t(el.dataset.i18n));
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => el.placeholder = t(el.dataset.i18nPh));
+  document.getElementById('langBtn').textContent = lang === 'en' ? 'RO' : 'EN';
+}
+function toggleLang(){ lang = lang === 'en' ? 'ro' : 'en'; localStorage.setItem('remi.lang', lang); applyLang(); if(V) render(V); }
+
+/* ================= connection ================= */
+let ws, tableId, token, seat, V = null;
+let selected = [];       // tile ids in selection order (= placement order)
+let staged = [];         // [[ids]] formations waiting to meld
+let rackOrder = [];      // local arrangement (ids)
+let boardMode = false;   // board-close flow: staged groups + one closing tile
+
+function connect(cb){
+  if (ws && ws.readyState === 1) return cb();
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = cb;
+  ws.onclose = () => setTimeout(() => { if (token) connect(()=> sendMsg({type:'rejoin', tableId, token})); }, 1200);
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'tableCreated'){ sendMsg({type:'joinTable', tableId: m.tableId}); }
+    if (m.type === 'joined' || m.type === 'rejoined'){
+      tableId = m.tableId; seat = m.seat;
+      if (m.token) token = m.token;
+      localStorage.setItem('remi.session', JSON.stringify({tableId, token}));
+      document.getElementById('waiting').style.display = 'block';
+      document.getElementById('waitCode').textContent = tableId;
+    }
+    if (m.type === 'error'){ toast(m.message); }
+    if (m.type === 'state'){ V = m.view; render(V); }
+  };
+}
+function sendMsg(m){ connect(()=> ws.send(JSON.stringify(m))); }
+function createTable(n){ sendMsg({type:'createTable', playerCount:n, options:{refusalAllowed:true, pairExchange:true}}); }
+function joinTable(){ const c = document.getElementById('joinCode').value.trim(); if (c) sendMsg({type:'joinTable', tableId:c}); }
+function resume(){ const s = JSON.parse(localStorage.getItem('remi.session')||'null'); if (s){ tableId=s.tableId; token=s.token; sendMsg({type:'rejoin', tableId, token}); } }
+function act(a){ sendMsg({type:'action', tableId, token, ...a}); }
+
+/* ================= render ================= */
+const $ = (id) => document.getElementById(id);
+function show(id){ $(id).classList.add('on'); } function hide(id){ $(id).classList.remove('on'); }
+function toast(msg){ const el=$('toast'); el.textContent=msg; el.style.display='block'; clearTimeout(el._t); el._t=setTimeout(()=>el.style.display='none', 2600); }
+
+function tileEl(tile, opts = {}){
+  const d = document.createElement('div');
+  d.className = 'tile ' + (tile.isJoker ? 'joker' : tile.color) + (opts.small ? ' sm' : '');
+  d.dataset.id = tile.id;
+  d.innerHTML = `<span>${tile.isJoker ? '☺' : tile.number}</span>` +
+    (tile.isJoker ? '' : `<span class="pip">${'●'}</span>`);
+  const ord = selected.indexOf(tile.id);
+  if (ord >= 0 && opts.selectable){ d.classList.add('selected'); d.insertAdjacentHTML('beforeend', `<span class="ord">${ord+1}</span>`); }
+  if (staged.flat().includes(tile.id)) d.classList.add('staged');
+  return d;
+}
+
+function render(v){
+  if (v.state === 'waiting'){ applyLang(); return; }
+  $('lobby').classList.remove('active'); $('game').classList.add('active');
+  applyLang();
+  $('tableInfo').textContent = `${tableId} · ${v.doubleGame ? '×2 ' : ''}${v.state}`;
+
+  // opponents strip (myself included, marked)
+  const opps = $('opps'); opps.innerHTML = '';
+  v.players.forEach((p) => {
+    const d = document.createElement('div');
+    d.className = 'opp' + (v.currentPlayer === p.index ? ' turn' : '') +
+      (p.eliminated || !p.connected ? ' gone' : '') + (p.hasMelded ? ' melded' : '');
+    d.innerHTML = `<div class="av">${p.index === seat ? t('you')[0] : 'P'+p.index}</div>
+      <div>${p.index === seat ? t('you') : 'P'+p.index}<br><b>${p.handCount}</b> ▮</div>
+      <span class="meld-dot"></span>`;
+    opps.appendChild(d);
+  });
+
+  // pre-game windows
+  if (v.state === 'refusal'){ if (v.canRefuse) show('mRefusal'); return; }
+  hide('mRefusal');
+  if (v.state === 'exchange'){ openExchange(v); return; }
+  hide('mExchange');
+
+  // board zones
+  $('stockCount').textContent = v.stockCount;
+  const tw = $('trumpTile'); tw.innerHTML=''; tw.appendChild(tileEl(v.trump, {small:false}));
+  const fz = $('formations'); fz.innerHTML='';
+  (v.table || []).forEach((f) => {
+    const row = document.createElement('div'); row.className='formation'; row.dataset.index=f.index;
+    row.innerHTML = `<span class="fowner">${f.owner===seat?t('you'):'P'+f.owner}</span>`;
+    f.tiles.forEach(x => row.appendChild(tileEl(x, {small:true})));
+    row.onclick = () => tapFormation(f.index);
+    fz.appendChild(row);
+  });
+  const ch = $('chain'); ch.innerHTML='';
+  (v.chain || []).forEach((c, i, arr) => {
+    const el = tileEl(c.tile, {small:true});
+    if (i === arr.length - 1) el.classList.add('last');
+    ch.appendChild(el);
+  });
+  ch.scrollLeft = ch.scrollWidth;
+
+  renderRack(v);
+  renderStaging();
+  renderActions(v);
+  runTimer(v);
+
+  if (v.state === 'finished') showScores(v);
+}
+
+function renderRack(v){
+  const me = v.players[seat];
+  const hand = me.hand || [];
+  // reconcile local order with server hand
+  const ids = hand.map(x => x.id);
+  rackOrder = rackOrder.filter(id => ids.includes(id));
+  for (const id of ids) if (!rackOrder.includes(id)) rackOrder.push(id);
+  selected = selected.filter(id => ids.includes(id));
+  staged = staged.map(g => g.filter(id => ids.includes(id))).filter(g => g.length);
+
+  const byId = Object.fromEntries(hand.map(x => [x.id, x]));
+  const rt = $('rackTiles'); rt.innerHTML='';
+  rackOrder.forEach(id => {
+    const el = tileEl(byId[id], {selectable:true});
+    attachTileHandlers(el);
+    rt.appendChild(el);
+  });
+}
+
+function renderStaging(){
+  const s = $('staging');
+  s.classList.toggle('on', staged.length > 0 || boardMode);
+  s.innerHTML = boardMode ? `<b style="font-size:12px">${t('boardPick')}</b>` : '';
+  const me = V.players[seat]; const byId = Object.fromEntries((me.hand||[]).map(x=>[x.id,x]));
+  staged.forEach(g => {
+    const w = document.createElement('div'); w.className='staged-group';
+    g.forEach(id => w.appendChild(tileEl(byId[id], {small:true})));
+    s.appendChild(w);
+  });
+  if (boardMode){
+    const okBtn = document.createElement('button'); okBtn.className='btn primary'; okBtn.textContent = t('ok');
+    okBtn.onclick = confirmBoardClose; s.appendChild(okBtn);
+  }
+}
+
+function renderActions(v){
+  const my = v.currentPlayer === seat && v.status === 'active';
+  const legal = my ? (v.legalActions || []) : [];
+  $('btnDraw').disabled    = !legal.includes('drawFromStock');
+  $('btnChain').disabled   = !legal.includes('takeFromChain');
+  $('btnDiscard').disabled = !legal.includes('discard');
+  const canMeldPhase = legal.includes('discard'); // await_discard on my turn
+  $('btnStage').disabled = !canMeldPhase;
+  $('btnMeld').disabled  = !(canMeldPhase && (staged.length > 0));
+  $('btnClear').disabled = staged.length === 0 && selected.length === 0 && !boardMode;
+  $('btnBoard').disabled = !(canMeldPhase && !v.players[seat].hasMelded);
+  $('btnBoard').style.display = v.players[seat].hasMelded ? 'none' : '';
+}
+
+/* ================= timer ================= */
+let timerH = null;
+function runTimer(v){
+  clearInterval(timerH);
+  const fill = $('timerfill');
+  if (v.state !== 'playing' || v.status !== 'active'){ fill.style.width='0%'; return; }
+  let left = 30;
+  fill.style.width = '100%';
+  timerH = setInterval(() => {
+    left -= 1;
+    fill.style.width = Math.max(0, (left/30)*100) + '%';
+    if (left <= 0) clearInterval(timerH);
+  }, 1000);
+}
+
+/* ================= selection, drag, sort ================= */
+function attachTileHandlers(el){
+  let startX=0, startY=0, dragging=false, ghost=null;
+  el.addEventListener('pointerdown', (e) => {
+    startX = e.clientX; startY = e.clientY; dragging = false;
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!el.hasPointerCapture(e.pointerId)) return;
+    if (!dragging && Math.hypot(e.clientX-startX, e.clientY-startY) > 12){
+      dragging = true; el.classList.add('dragging');
+    }
+    if (dragging){
+      const over = document.elementFromPoint(e.clientX, e.clientY);
+      const target = over && over.closest ? over.closest('#rackTiles .tile') : null;
+      if (target && target !== el){
+        const a = rackOrder.indexOf(el.dataset.id), b = rackOrder.indexOf(target.dataset.id);
+        rackOrder.splice(b, 0, rackOrder.splice(a, 1)[0]);
+        renderRack(V);
+        // re-grab the fresh element to keep dragging seamless
+        const fresh = document.querySelector(`#rackTiles .tile[data-id="${el.dataset.id}"]`);
+        if (fresh){ fresh.classList.add('dragging'); }
+      }
+    }
+  });
+  el.addEventListener('pointerup', (e) => {
+    el.classList.remove('dragging');
+    if (!dragging) toggleSelect(el.dataset.id);
+  });
+}
+function toggleSelect(id){
+  if (staged.flat().includes(id)) return;
+  const i = selected.indexOf(id);
+  if (i >= 0) selected.splice(i, 1); else selected.push(id);
+  renderRack(V); renderActions(V);
+}
+function tileData(id){ return (V.players[seat].hand||[]).find(x => x.id === id); }
+function sortRuns(){ // color, then number (1 low)
+  rackOrder.sort((a,b) => {
+    const A = tileData(a), B = tileData(b);
+    if (A.isJoker !== B.isJoker) return A.isJoker ? 1 : -1;
+    if (A.isJoker) return 0;
+    if (A.color !== B.color) return A.color.localeCompare(B.color);
+    return A.number - B.number;
+  });
+  renderRack(V);
+}
+function sortGroups(){ // number, then color
+  rackOrder.sort((a,b) => {
+    const A = tileData(a), B = tileData(b);
+    if (A.isJoker !== B.isJoker) return A.isJoker ? 1 : -1;
+    if (A.isJoker) return 0;
+    if (A.number !== B.number) return A.number - B.number;
+    return A.color.localeCompare(B.color);
+  });
+  renderRack(V);
+}
+
+/* ================= game actions ================= */
+function discardSelected(){
+  if (selected.length !== 1) return toast(t('needOne'));
+  act({action:'discard', tileId: selected[0]}); selected = [];
+}
+function stageSelection(){
+  if (selected.length < 3) return toast(t('need3'));
+  staged.push(selected.slice()); selected = [];
+  renderRack(V); renderStaging(); renderActions(V);
+}
+function clearStaging(){ staged = []; selected = []; boardMode = false; renderRack(V); renderStaging(); renderActions(V); }
+function meldStaged(){
+  if (!staged.length) return;
+  act({action:'meld', groups: staged.map(g => g.slice())});
+  staged = [];
+}
+function boardClose(){
+  if (!staged.length) return toast(t('need3'));
+  boardMode = true; renderStaging();
+}
+function confirmBoardClose(){
+  if (selected.length !== 1) return toast(t('needOne'));
+  act({action:'closeBoard', groups: staged.map(g=>g.slice()), closingTileId: selected[0]});
+  boardMode = false; staged = []; selected = [];
+}
+function tapFormation(index){
+  if (selected.length !== 1) return;
+  const id = selected[0];
+  const f = (V.table||[]).find(x => x.index === index);
+  const hasJoker = f && f.tiles.some(x => x.isJoker);
+  const mine = tileData(id);
+  // holding the real tile a joker stands for → try the swap first
+  if (hasJoker && mine && !mine.isJoker){
+    trySeq([
+      {action:'swapJoker', formation:index, tileId:id},
+      {action:'attach', formation:index, tileId:id, position:'end'},
+      {action:'attach', formation:index, tileId:id, position:'start'},
+    ]);
+  } else {
+    trySeq([
+      {action:'attach', formation:index, tileId:id, position:'end'},
+      {action:'attach', formation:index, tileId:id, position:'start'},
+    ]);
+  }
+  selected = [];
+}
+/** Try actions in order; stop at the first that succeeds (server replies ok). */
+function trySeq(list){
+  if (!list.length) return;
+  const [first, ...rest] = list;
+  const onMsg = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'ok'){ ws.removeEventListener('message', onMsg); }
+    if (m.type === 'error'){ ws.removeEventListener('message', onMsg); if (rest.length) trySeq(rest); else toast(m.message); }
+  };
+  ws.addEventListener('message', onMsg);
+  act(first);
+}
+
+/* ================= exchange & refusal & scores ================= */
+function refuse(){ sendMsg({type:'refuse', tableId, token}); hide('mRefusal'); }
+let exSel = [];
+function openExchange(v){
+  if (v.marked) return; // already marked; wait for the window
+  exSel = [];
+  const wrap = $('exTiles'); wrap.innerHTML = '';
+  (v.players[seat].hand || []).forEach(x => {
+    const el = tileEl(x, {small:true});
+    el.onclick = () => {
+      const i = exSel.indexOf(x.id);
+      if (i>=0) exSel.splice(i,1); else { if (exSel.length===2) exSel.shift(); exSel.push(x.id); }
+      wrap.querySelectorAll('.tile').forEach(t2 => t2.classList.toggle('selected', exSel.includes(t2.dataset.id)));
+    };
+    wrap.appendChild(el);
+  });
+  show('mExchange');
+}
+function markPair(){
+  if (exSel.length !== 2) return toast(t('needOne'));
+  sendMsg({type:'markPair', tableId, token, tileIds: exSel.slice()});
+  hide('mExchange');
+}
+function showScores(v){
+  const rows = [`<tr><th>${t('player')}</th><th>${t('total')}</th></tr>`];
+  (v.scores||[]).forEach(s => rows.push(
+    `<tr><td>${s.player===seat?t('you'):'P'+s.player}${v.winner===s.player?' 🏆':''}</td><td><b>${s.total}</b></td></tr>`));
+  $('scoreTable').innerHTML = rows.join('');
+  $('scoreTitle').textContent =
+    v.winner === seat ? t('youWin') :
+    v.status === 'stock_exhausted' ? t('stockEmptyEnd') :
+    v.status === 'abandon_win' ? t('abandoned') :
+    `${t('winner')}: P${v.winner}`;
+  show('mScores');
+  localStorage.removeItem('remi.session');
+}
+
+/* ================= boot ================= */
+applyLang();
+if (localStorage.getItem('remi.session')) $('resumeBtn').style.display = '';
+</script>
+</body>
+</html>

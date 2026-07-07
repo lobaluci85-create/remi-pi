@@ -1,0 +1,112 @@
+// src/server.js — WebSocket transport over the Protocol layer.
+// Run: npm install && npm start   → ws://localhost:8080 + http://localhost:8080
+// This file is deliberately thin: all game logic lives in tested modules.
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { WebSocketServer } = require('ws');
+const { Protocol } = require('./protocol');
+const { TIMING, TABLE_STATE } = require('./table');
+
+const PORT = process.env.PORT || 8080;
+const protocol = new Protocol();
+
+// connection registry: tableId → seat → ws
+const connections = new Map();
+// timers per table
+const timers = new Map(); // tableId → { turn, exchange, refusal, grace: Map(seat→timer) }
+
+function timersFor(tableId) {
+  if (!timers.has(tableId)) timers.set(tableId, { grace: new Map() });
+  return timers.get(tableId);
+}
+
+function send(ws, payload) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(payload));
+}
+
+function deliver(broadcasts) {
+  for (const b of broadcasts) {
+    const seatMap = connections.get(b.tableId);
+    const ws = seatMap && seatMap.get(b.seat);
+    send(ws, { type: 'state', view: b.view });
+  }
+  if (broadcasts.length > 0) reschedule(broadcasts[0].tableId);
+}
+
+/** (Re)arm the right timer for the table's current state. */
+function reschedule(tableId) {
+  const entry = protocol.tables.get(tableId);
+  if (!entry) return;
+  const t = timersFor(tableId);
+  clearTimeout(t.turn); clearTimeout(t.exchange); clearTimeout(t.refusal);
+
+  const state = entry.table.state;
+  if (state === TABLE_STATE.PLAYING) {
+    t.turn = setTimeout(() => deliver(protocol.turnTimeout(tableId).broadcasts), TIMING.TURN_MS);
+  } else if (state === TABLE_STATE.EXCHANGE) {
+    t.exchange = setTimeout(() => deliver(protocol.exchangeTimeout(tableId).broadcasts), TIMING.EXCHANGE_MS);
+  } else if (state === TABLE_STATE.REFUSAL) {
+    t.refusal = setTimeout(() => deliver(protocol.refusalTimeout(tableId).broadcasts), 15_000);
+  }
+}
+
+const httpServer = http.createServer((req, res) => {
+  // static hosting: game UI at /, debug console at /debug.html
+  const file = req.url === '/' ? 'index.html' : req.url.slice(1);
+  const full = path.join(__dirname, '..', 'public', path.basename(file));
+  fs.readFile(full, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(data);
+  });
+});
+
+const wss = new WebSocketServer({ server: httpServer });
+
+wss.on('connection', (ws) => {
+  ws.session = null; // { tableId, token, seat }
+
+  ws.on('message', (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return send(ws, { type: 'error', message: 'Bad JSON' }); }
+
+    try {
+      const { reply, broadcasts } = protocol.handle(msg);
+
+      // remember the session and register the socket for pushes
+      if (reply.type === 'joined' || reply.type === 'rejoined') {
+        const token = reply.type === 'joined' ? reply.token : msg.token;
+        ws.session = { tableId: reply.tableId, token, seat: reply.seat };
+        if (!connections.has(reply.tableId)) connections.set(reply.tableId, new Map());
+        connections.get(reply.tableId).set(reply.seat, ws);
+        // cancel a pending grace timer on rejoin
+        const g = timersFor(reply.tableId).grace.get(reply.seat);
+        if (g) clearTimeout(g);
+      }
+
+      send(ws, reply);
+      deliver(broadcasts);
+    } catch (err) {
+      send(ws, { type: 'error', message: err.message });
+    }
+  });
+
+  ws.on('close', () => {
+    const s = ws.session;
+    if (!s) return;
+    try {
+      const { seat, broadcasts } = protocol.playerDisconnected(s.tableId, s.token);
+      deliver(broadcasts);
+      const t = timersFor(s.tableId);
+      t.grace.set(seat, setTimeout(() => {
+        deliver(protocol.graceExpired(s.tableId, seat).broadcasts);
+      }, TIMING.GRACE_MS));
+    } catch { /* table may be gone */ }
+  });
+});
+
+httpServer.listen(PORT, () => {
+  console.log(`Remi server: http://localhost:${PORT}  (WebSocket on the same port)`);
+});

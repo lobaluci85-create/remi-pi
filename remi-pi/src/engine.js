@@ -1,0 +1,523 @@
+// src/engine.js — Turn mechanics and game state (Rulebook §3, parts of §7)
+// RO terms: șir = discard chain, a rupe șirul = break the chain,
+//           tură = turn, rundă = round, etalare = meld
+
+const {
+  validateInitialMeld,
+  validateFormation,
+  validateRun,
+  validateGroup,
+} = require('./validator');
+
+/**
+ * Turn flow (§3):
+ *  1. The FIRST player (15 tiles) starts by DISCARDING one tile.
+ *     That first tile can never be taken and marks the start of the chain.
+ *  2. Every other turn: draw → (optionally meld) → discard. Max 14 tiles
+ *     in hand at the end of a turn (enforced naturally: +1 draw, −1 discard).
+ *  3. Discards are laid in a chain, in player order.
+ *  4. BEFORE melding: you may only draw from the stock.
+ *  5. AFTER melding: draw from the stock OR take the last discarded tile
+ *     ("break the chain") — but you must use it in a formation this turn.
+ *  6. With 1–2 tiles in hand you may NOT break the chain (§7) and the
+ *     "final tiles" announcement is automatic (online).
+ *  7. Melding is allowed only after the first round is complete (§5).
+ *  8. If the stock runs out with no closing, the game stops (§7).
+ *
+ * Closing (§7, minimal in this phase): a player who melds/uses all tiles
+ * and discards their final tile (face down) closes the game. Trump-tile
+ * pickup at closing and full scoring arrive in Phase 3.
+ */
+
+const PHASE = {
+  AWAIT_DRAW: 'await_draw',     // player must draw (stock or chain)
+  AWAIT_DISCARD: 'await_discard', // player may meld, then must discard
+};
+
+const STATUS = {
+  ACTIVE: 'active',
+  CLOSED: 'closed',                 // someone closed the game
+  STOCK_EXHAUSTED: 'stock_exhausted', // tiles ran out, nobody closed
+  ABANDONED: 'abandon_win',         // all but one player eliminated (disconnects)
+};
+
+class GameEngine {
+  /**
+   * @param {object} setup output of newGame() from setup.js
+   *                       { players, stock, trump, doubleGame, options }
+   */
+  constructor(setup) {
+    this.players = setup.players.map((p) => ({
+      index: p.index,
+      hand: p.hand.slice(),
+      hasMelded: false,
+      eliminated: false, // disconnect/abandon (table layer decides when)
+    }));
+    this.stock = setup.stock.slice();
+    this.trump = setup.trump;
+    this.doubleGame = setup.doubleGame;
+    this.options = setup.options || {};
+
+    this.table = [];          // melded formations: {owner, type, tiles, resolved}
+    this.chain = [];          // discard chain: {playerIndex, tile, initial}
+    this.currentPlayer = 0;   // first player (15 tiles) begins
+    this.round = 1;           // increments when play returns to player 0
+    this.status = STATUS.ACTIVE;
+    this.winner = null;
+
+    // First player's very first turn: discard only, no draw (§3 item 1)
+    this.phase = PHASE.AWAIT_DISCARD;
+    this.firstTurn = true;
+
+    // Tiles that MUST be used in a formation this turn (chain break §3,
+    // swapped joker §6, trump pickup §7). Map: tileId → reason.
+    this.mustUseThisTurn = new Map();
+    // Tile ids melded/attached during the current turn
+    this.meldedThisTurn = new Set();
+
+    // Phase 3 state
+    this.trumpTakenBy = null;        // §7: trump tile picked up at closing
+    this.mustCloseThisTurn = false;  // set when the trump is taken
+    this.boardClose = false;         // §7b: closed from the board
+    this.closedWithJoker = false;    // §7: final tile was a joker → ×2
+  }
+
+  // ---------- helpers ----------
+
+  player(index = this.currentPlayer) {
+    return this.players[index];
+  }
+
+  requireActive() {
+    if (this.status !== STATUS.ACTIVE) {
+      throw new Error(`Game is over (${this.status})`);
+    }
+  }
+
+  requireTurn(playerIndex) {
+    if (playerIndex !== this.currentPlayer) {
+      throw new Error(`Not player ${playerIndex}'s turn (current: ${this.currentPlayer})`);
+    }
+  }
+
+  removeFromHand(player, tileIds) {
+    const taken = [];
+    for (const id of tileIds) {
+      const i = player.hand.findIndex((t) => t.id === id);
+      if (i === -1) throw new Error(`Tile ${id} is not in player ${player.index}'s hand`);
+      taken.push(player.hand.splice(i, 1)[0]);
+    }
+    return taken;
+  }
+
+  /** Public snapshot for the current player's legal options. */
+  legalActions(playerIndex = this.currentPlayer) {
+    if (this.status !== STATUS.ACTIVE || playerIndex !== this.currentPlayer) return [];
+    const p = this.player(playerIndex);
+    const actions = [];
+    if (this.phase === PHASE.AWAIT_DRAW) {
+      actions.push('drawFromStock');
+      if (this.canTakeFromChain(playerIndex)) actions.push('takeFromChain');
+    } else {
+      if (this.canMeld(playerIndex)) actions.push('meld');
+      actions.push('discard');
+    }
+    return actions;
+  }
+
+  canTakeFromChain(playerIndex) {
+    const p = this.player(playerIndex);
+    if (!p.hasMelded) return false;               // §3: only after melding
+    if (p.hand.length <= 2) return false;         // §7: 1–2 tiles → stock only
+    if (this.chain.length === 0) return false;
+    const last = this.chain[this.chain.length - 1];
+    if (last.initial) return false;               // §3: the first tile is untouchable
+    return true;
+  }
+
+  canMeld(playerIndex) {
+    if (this.firstTurn) return false;
+    return this.round > 1; // §5: melding only after the first round is complete
+  }
+
+  /** ≤2 tiles in hand → automatic "final tiles" announcement (§7). */
+  mustAnnounce(playerIndex) {
+    return this.player(playerIndex).hand.length <= 2;
+  }
+
+  // ---------- actions ----------
+
+  /** Draw the top tile from the stock. */
+  drawFromStock(playerIndex) {
+    this.requireActive();
+    this.requireTurn(playerIndex);
+    if (this.phase !== PHASE.AWAIT_DRAW) throw new Error('Cannot draw now');
+
+    if (this.stock.length === 0) {
+      this.status = STATUS.STOCK_EXHAUSTED; // §7: game stops, nobody closes
+      return { gameOver: true, status: this.status };
+    }
+    const tile = this.stock.shift();
+    this.player(playerIndex).hand.push(tile);
+    this.phase = PHASE.AWAIT_DISCARD;
+    return { tile };
+  }
+
+  /** Break the chain: take the last discarded tile. Must be melded this turn. */
+  takeFromChain(playerIndex) {
+    this.requireActive();
+    this.requireTurn(playerIndex);
+    if (this.phase !== PHASE.AWAIT_DRAW) throw new Error('Cannot take from the chain now');
+
+    const p = this.player(playerIndex);
+    if (!p.hasMelded) throw new Error('You may take from the chain only after melding (§3)');
+    if (p.hand.length <= 2) throw new Error('With 1–2 tiles you must draw from the stock (§7)');
+    if (this.chain.length === 0) throw new Error('The chain is empty');
+    const last = this.chain[this.chain.length - 1];
+    if (last.initial) throw new Error('The first discarded tile can never be taken (§3)');
+
+    this.chain.pop();
+    p.hand.push(last.tile);
+    this.mustUseThisTurn.set(last.tile.id, 'chain');
+    this.phase = PHASE.AWAIT_DISCARD;
+    return { tile: last.tile };
+  }
+
+  /**
+   * Meld one or more formations. tileIdGroups = array of arrays of tile ids,
+   * each inner array IN PLACEMENT ORDER.
+   * First meld of a player must pass the initial-meld rules (≥45 + a run).
+   */
+  meld(playerIndex, tileIdGroups) {
+    this.requireActive();
+    this.requireTurn(playerIndex);
+    if (this.phase !== PHASE.AWAIT_DISCARD) throw new Error('Draw first, then meld');
+    if (!this.canMeld(playerIndex)) {
+      throw new Error('Melding is allowed only after the first round (§5)');
+    }
+
+    const p = this.player(playerIndex);
+
+    // Resolve ids → tiles without removing yet (validate first)
+    const groups = tileIdGroups.map((ids) =>
+      ids.map((id) => {
+        const tile = p.hand.find((t) => t.id === id);
+        if (!tile) throw new Error(`Tile ${id} is not in player ${playerIndex}'s hand`);
+        return tile;
+      })
+    );
+
+    let validated;
+    if (!p.hasMelded) {
+      const result = validateInitialMeld(groups);
+      if (!result.valid) throw new Error(`Initial meld rejected: ${result.reason}`);
+      validated = result.formations;
+    } else {
+      validated = groups.map((g) => {
+        const v = validateFormation(g);
+        if (!v.valid) throw new Error(`Invalid formation: ${v.reason}`);
+        return v;
+      });
+    }
+
+    // Commit: remove tiles from hand, place formations on the table
+    for (let g = 0; g < tileIdGroups.length; g++) {
+      const tiles = this.removeFromHand(p, tileIdGroups[g]);
+      const contributions = {};
+      for (const tile of tiles) contributions[tile.id] = playerIndex; // §8 scoring
+      this.table.push({
+        owner: playerIndex,
+        type: validated[g].type,
+        tiles,
+        resolved: validated[g].resolved,
+        contributions,
+      });
+      for (const tile of tiles) this.meldedThisTurn.add(tile.id);
+    }
+    p.hasMelded = true;
+    return { formations: validated.length };
+  }
+
+  /** Discard a tile and end the turn. Discarding your last tile closes the game. */
+  discard(playerIndex, tileId) {
+    this.requireActive();
+    this.requireTurn(playerIndex);
+    if (this.phase !== PHASE.AWAIT_DISCARD) throw new Error('Draw first');
+
+    // Obligation contract (§3 chain, §6 joker, §7 trump):
+    // obligated tiles cannot be discarded and must be used in a formation
+    if (this.mustUseThisTurn.has(tileId)) {
+      throw new Error('This tile cannot be discarded — it must be melded (used in a formation) this turn');
+    }
+    for (const [id] of this.mustUseThisTurn) {
+      if (!this.meldedThisTurn.has(id)) {
+        throw new Error('A tile you took must be used in a formation this turn (§3/§6/§7)');
+      }
+    }
+
+    const p = this.player(playerIndex);
+    const willClose = p.hand.length === 1;
+    if (this.mustCloseThisTurn && !willClose) {
+      throw new Error('You took the trump tile — you must close the game this turn (§7)');
+    }
+
+    const [tile] = this.removeFromHand(p, [tileId]);
+    this.chain.push({
+      playerIndex,
+      tile,
+      initial: this.firstTurn, // the very first discard is untouchable forever
+    });
+
+    // Closing (§7): last tile discarded face down after having melded
+    if (p.hand.length === 0 && p.hasMelded) {
+      this.status = STATUS.CLOSED;
+      this.winner = playerIndex;
+      this.closedWithJoker = tile.isJoker; // §7: closing with a joker → ×2
+      return { gameOver: true, status: this.status, winner: playerIndex };
+    }
+
+    // Turn bookkeeping
+    this.firstTurn = false;
+    this.mustUseThisTurn = new Map();
+    this.meldedThisTurn = new Set();
+    this.advanceTurn(playerIndex);
+
+    return {
+      nextPlayer: this.currentPlayer,
+      round: this.round,
+      announce: this.mustAnnounce(playerIndex) ? playerIndex : null, // §7 auto-announce
+    };
+  }
+
+  /** Move to the next non-eliminated player; wrap = new round. */
+  advanceTurn(fromIndex) {
+    let next = fromIndex;
+    for (let i = 0; i < this.players.length; i++) {
+      next = (next + 1) % this.players.length;
+      if (!this.players[next].eliminated) break;
+    }
+    if (next <= fromIndex) this.round += 1; // wrapped around the table
+    this.currentPlayer = next;
+    this.phase = PHASE.AWAIT_DRAW;
+  }
+
+  /**
+   * Eliminate a player (disconnect past the grace period — table layer).
+   * Their tiles stay dead (not returned to the stock). If a single active
+   * player remains, they win by abandonment.
+   */
+  eliminate(playerIndex) {
+    this.requireActive();
+    const p = this.player(playerIndex);
+    if (p.eliminated) return { alreadyEliminated: true };
+    p.eliminated = true;
+
+    const active = this.players.filter((x) => !x.eliminated);
+    if (active.length === 1) {
+      this.status = STATUS.ABANDONED;
+      this.winner = active[0].index;
+      return { gameOver: true, status: this.status, winner: this.winner };
+    }
+
+    // If it was their turn, hand play to the next active player
+    if (this.currentPlayer === playerIndex) {
+      this.mustUseThisTurn = new Map();
+      this.meldedThisTurn = new Set();
+      this.mustCloseThisTurn = false;
+      this.advanceTurn(playerIndex);
+    }
+    return { eliminated: playerIndex };
+  }
+
+  // ---------- Phase 3 actions: attaching, jokers, trump, board close ----------
+
+  /**
+   * Attach one tile to a formation on the table (§6). Own meld required.
+   * position: 'start' | 'end' (runs only; ignored for groups).
+   *
+   * Special case (§6): attaching to a 4-tile GROUP that contains a joker,
+   * with the tile the joker stands for → the tile replaces the joker and
+   * the attacher takes the joker (must use it this turn, own formations only).
+   */
+  attach(playerIndex, formationIndex, tileId, position = 'end') {
+    this.requireActive();
+    this.requireTurn(playerIndex);
+    if (this.phase !== PHASE.AWAIT_DISCARD) throw new Error('Draw first, then attach');
+    const p = this.player(playerIndex);
+    if (!p.hasMelded) throw new Error('You may attach only after your own meld (§6)');
+
+    const f = this.table[formationIndex];
+    if (!f) throw new Error(`Formation ${formationIndex} does not exist`);
+
+    const tile = p.hand.find((x) => x.id === tileId);
+    if (!tile) throw new Error(`Tile ${tileId} is not in player ${playerIndex}'s hand`);
+
+    // §6: a joker cannot be attached to other players' formations
+    if (tile.isJoker && f.owner !== playerIndex) {
+      throw new Error("A joker cannot be attached to another player's formation (§6)");
+    }
+
+    if (f.type === 'group') {
+      const jokerInGroup = f.tiles.find((x) => x.isJoker);
+      if (jokerInGroup && f.tiles.length === 4) {
+        // joker identity is now unique → this attach is the §6 joker swap
+        return this.swapJoker(playerIndex, formationIndex, tileId);
+      }
+      const candidate = [...f.tiles, tile];
+      const v = validateGroup(candidate);
+      if (!v.valid) throw new Error(`Attach rejected: ${v.reason}`);
+      this.commitAttach(p, f, tile, candidate, v, playerIndex);
+      return { attached: tile.id, formation: formationIndex };
+    }
+
+    // run
+    const candidate = position === 'start' ? [tile, ...f.tiles] : [...f.tiles, tile];
+    const v = validateRun(candidate);
+    if (!v.valid) throw new Error(`Attach rejected: ${v.reason}`);
+    this.commitAttach(p, f, tile, candidate, v, playerIndex);
+    return { attached: tile.id, formation: formationIndex };
+  }
+
+  commitAttach(p, f, tile, newTiles, validated, playerIndex) {
+    this.removeFromHand(p, [tile.id]);
+    f.tiles = newTiles;
+    f.resolved = validated.resolved;
+    f.contributions[tile.id] = playerIndex; // §6/§8: attached points go to the attacher
+    this.meldedThisTurn.add(tile.id);
+  }
+
+  /**
+   * Replace a melded joker with the real tile it stands for and take the
+   * joker (§6). The joker must be used in a formation this same turn and
+   * only in the taker's own formations / new formations.
+   * For a group of 3 with a joker, the identity is ambiguous → the swap is
+   * only possible once the 4th color narrows it (see attach()).
+   */
+  swapJoker(playerIndex, formationIndex, tileId) {
+    this.requireActive();
+    this.requireTurn(playerIndex);
+    if (this.phase !== PHASE.AWAIT_DISCARD) throw new Error('Draw first');
+    const p = this.player(playerIndex);
+    if (!p.hasMelded) throw new Error('You may interact with the table only after melding (§6)');
+
+    const f = this.table[formationIndex];
+    if (!f) throw new Error(`Formation ${formationIndex} does not exist`);
+    const jokerPos = f.tiles.findIndex((x) => x.isJoker);
+    if (jokerPos === -1) throw new Error('This formation has no joker');
+
+    const tile = p.hand.find((x) => x.id === tileId);
+    if (!tile) throw new Error(`Tile ${tileId} is not in player ${playerIndex}'s hand`);
+
+    // What does the joker stand for?
+    const stands = f.resolved[jokerPos];
+    if (f.type === 'group') {
+      if (f.tiles.length < 4) {
+        throw new Error('In a group of 3 the joker can be taken only after both missing tiles are attached (§6)');
+      }
+      const usedColors = f.tiles.filter((x) => !x.isJoker).map((x) => x.color);
+      const missing = ['red', 'yellow', 'blue', 'black'].find((c) => !usedColors.includes(c));
+      if (tile.number !== stands.number || tile.color !== missing) {
+        throw new Error(`The joker stands for ${stands.number} ${missing} — you must provide that tile`);
+      }
+    } else {
+      if (tile.number !== stands.number || tile.color !== stands.color) {
+        throw new Error(`The joker stands for ${stands.number} ${stands.color} — you must provide that tile`);
+      }
+    }
+
+    // Commit the swap
+    this.removeFromHand(p, [tile.id]);
+    const joker = f.tiles[jokerPos];
+    f.tiles[jokerPos] = tile;
+    delete f.contributions[joker.id];
+    f.contributions[tile.id] = playerIndex;
+    // re-validate to refresh resolved
+    const v = f.type === 'group' ? validateGroup(f.tiles) : validateRun(f.tiles);
+    f.resolved = v.resolved;
+
+    p.hand.push(joker);
+    this.mustUseThisTurn.set(joker.id, 'joker'); // §6: immediate use required
+    this.meldedThisTurn.add(tile.id);
+    return { joker: joker.id, replacedWith: tile.id };
+  }
+
+  /**
+   * Take the trump tile (§7): allowed ONLY when closing — the trump must be
+   * used in a formation and the game must be closed in the same turn.
+   */
+  takeTrump(playerIndex) {
+    this.requireActive();
+    this.requireTurn(playerIndex);
+    if (this.phase !== PHASE.AWAIT_DISCARD) throw new Error('Draw first');
+    if (this.trumpTakenBy !== null) throw new Error('The trump tile is no longer available');
+    const p = this.player(playerIndex);
+    if (!p.hasMelded) throw new Error('You may take the trump only after melding (§7)');
+
+    p.hand.push(this.trump.tile);
+    this.trumpTakenBy = playerIndex;
+    this.mustUseThisTurn.set(this.trump.tile.id, 'trump');
+    this.mustCloseThisTurn = true;
+    return { tile: this.trump.tile };
+  }
+
+  /**
+   * Close from the board (§7b) — DIFFERENTIATOR. The player never melded;
+   * all hand tiles form valid formations (min 1 run AND 1 group) + one
+   * closing tile. Fixed 400-point bonus replaces normal scoring.
+   * No announcement — revealed only now.
+   */
+  closeFromBoard(playerIndex, tileIdGroups, closingTileId) {
+    this.requireActive();
+    this.requireTurn(playerIndex);
+    if (this.phase !== PHASE.AWAIT_DISCARD) throw new Error('Draw first');
+    const p = this.player(playerIndex);
+    if (p.hasMelded) throw new Error('Board closing is only for players who never melded (§7b)');
+
+    // Coverage check: groups + closing tile must equal the whole hand exactly
+    const usedIds = tileIdGroups.flat();
+    const allIds = new Set([...usedIds, closingTileId]);
+    if (usedIds.length + 1 !== p.hand.length || allIds.size !== p.hand.length) {
+      throw new Error('Board closing must use every tile in hand exactly once (§7b)');
+    }
+    for (const id of allIds) {
+      if (!p.hand.some((x) => x.id === id)) {
+        throw new Error(`Tile ${id} is not in player ${playerIndex}'s hand`);
+      }
+    }
+
+    // Validate formations: classic board = min 1 run AND min 1 group (§7b)
+    const groups = tileIdGroups.map((ids) => ids.map((id) => p.hand.find((x) => x.id === id)));
+    const validated = groups.map((g) => {
+      const v = validateFormation(g);
+      if (!v.valid) throw new Error(`Board rejected: ${v.reason}`);
+      return v;
+    });
+    if (!validated.some((v) => v.type === 'run') || !validated.some((v) => v.type === 'group')) {
+      throw new Error('Classic board closing requires at least one run AND one group (§7b)');
+    }
+
+    // Commit: reveal the board, close the game
+    for (let g = 0; g < tileIdGroups.length; g++) {
+      const tiles = this.removeFromHand(p, tileIdGroups[g]);
+      const contributions = {};
+      for (const tile of tiles) contributions[tile.id] = playerIndex;
+      this.table.push({
+        owner: playerIndex,
+        type: validated[g].type,
+        tiles,
+        resolved: validated[g].resolved,
+        contributions,
+      });
+    }
+    const [closing] = this.removeFromHand(p, [closingTileId]);
+    this.chain.push({ playerIndex, tile: closing, initial: false });
+
+    this.status = STATUS.CLOSED;
+    this.winner = playerIndex;
+    this.boardClose = true;
+    this.closedWithJoker = closing.isJoker;
+    return { gameOver: true, status: this.status, winner: playerIndex, boardClose: true };
+  }
+}
+
+module.exports = { GameEngine, PHASE, STATUS };
