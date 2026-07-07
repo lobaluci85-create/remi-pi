@@ -129,10 +129,9 @@ class GameEngine {
     const p = this.player(playerIndex);
     if (!p.hasMelded) return false;               // §3: only after melding
     if (p.hand.length <= 2) return false;         // §7: 1–2 tiles → stock only
-    if (this.chain.length === 0) return false;
-    const last = this.chain[this.chain.length - 1];
-    if (last.initial) return false;               // §3: the first tile is untouchable
-    return true;
+    // ✅ RULE (corrected 07.07.2026): ANY chain tile may be taken except the
+    // very first tile of the game, which stays untouchable all game.
+    return this.chain.some((c) => !c.initial);
   }
 
   canMeld(playerIndex) {
@@ -163,8 +162,17 @@ class GameEngine {
     return { tile };
   }
 
-  /** Break the chain: take the last discarded tile. Must be melded this turn. */
-  takeFromChain(playerIndex) {
+  /**
+   * Break the chain (✅ rules confirmed 07.07.2026):
+   * - you may take ANY chain tile except the game's first one
+   * - the taken tile PLUS everything discarded after it comes to you
+   * - only the taken tile must be melded in a formation this same turn;
+   *   the tail tiles are simply yours (your risk — they count against you
+   *   if someone closes while they sit in your hand)
+   * - no hand-size cap applies to chain takes
+   * @param {number} [chainIndex] position in the chain; default = last tile
+   */
+  takeFromChain(playerIndex, chainIndex = this.chain.length - 1) {
     this.requireActive();
     this.requireTurn(playerIndex);
     if (this.phase !== PHASE.AWAIT_DRAW) throw new Error('Cannot take from the chain now');
@@ -172,15 +180,15 @@ class GameEngine {
     const p = this.player(playerIndex);
     if (!p.hasMelded) throw new Error('You may take from the chain only after melding (§3)');
     if (p.hand.length <= 2) throw new Error('With 1–2 tiles you must draw from the stock (§7)');
-    if (this.chain.length === 0) throw new Error('The chain is empty');
-    const last = this.chain[this.chain.length - 1];
-    if (last.initial) throw new Error('The first discarded tile can never be taken (§3)');
+    const item = this.chain[chainIndex];
+    if (!item) throw new Error('No such tile in the chain');
+    if (item.initial) throw new Error('The first discarded tile can never be taken (§3)');
 
-    this.chain.pop();
-    p.hand.push(last.tile);
-    this.mustUseThisTurn.set(last.tile.id, 'chain');
+    const taken = this.chain.splice(chainIndex); // the tile + its tail
+    for (const c of taken) p.hand.push(c.tile);
+    this.mustUseThisTurn.set(item.tile.id, 'chain'); // only the cut tile is obligated
     this.phase = PHASE.AWAIT_DISCARD;
-    return { tile: last.tile };
+    return { tile: item.tile, tail: taken.slice(1).map((c) => c.tile) };
   }
 
   /**
