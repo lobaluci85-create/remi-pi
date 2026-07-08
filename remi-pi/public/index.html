@@ -126,6 +126,7 @@
 <div class="screen active" id="lobby">
   <div class="brand">REMI <b>PI</b><small data-i18n="tagline">CLASSIC TILE RUMMY · ON PI NETWORK</small></div>
   <div class="panel">
+    <button class="btn" style="background:var(--gold);color:#2a2005;font-size:17px" onclick="quickMatch()" data-i18n="playNow">▶ Play now</button>
     <button class="btn primary" onclick="createTable(2)" data-i18n="create2">Create table · 2 players</button>
     <button class="btn primary" onclick="createTable(3)" data-i18n="create3">Create table · 3 players</button>
     <button class="btn primary" onclick="createTable(4)" data-i18n="create4">Create table · 4 players</button>
@@ -144,6 +145,7 @@
   <header>
     <span class="hbrand">REMI <b>PI</b> <span id="connDot" style="font-size:9px">●</span></span>
     <span id="tableInfo"></span>
+    <button class="btn ghost" style="padding:4px 10px;font-size:11px" onclick="leaveTable()" data-i18n="leave">Leave</button>
   </header>
   <div id="opps"></div>
   <div id="timerbar"><i id="timerfill"></i></div>
@@ -205,13 +207,13 @@
 <div class="modal" id="mScores"><div class="panel">
   <h3 id="scoreTitle"></h3>
   <table class="scores" id="scoreTable"></table>
-  <button class="btn primary" onclick="location.reload()" data-i18n="again">Back to lobby</button>
+  <button class="btn ghost" onclick="leaveTable()" data-i18n="again">Leave table</button>
 </div></div>
 
 <div id="toast"></div>
 
 <script>
-const APP_VERSION = 'v0.7.0';
+const APP_VERSION = 'v0.8.0';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -231,6 +233,9 @@ const STR = {
     theirMelds:'Their formations', myMelds:'Your formations',
     meldFirst:'You must meld first (45+ with a run) before touching the table',
     notYourTurn:'Not your turn yet',
+    playNow:'▶ Play now', leave:'Leave', leaveSure:'Leave this table? Your table points will be lost.',
+    watching:'👁 Watching — you join at the next hand', hand:'Hand', tableTotal:'Table',
+    nextHandSoon:'next hand starts shortly…', again:'Leave table',
     tableGone:'This table no longer exists (server restarted). Back to the lobby…',
   },
   ro: {
@@ -250,6 +255,9 @@ const STR = {
     theirMelds:'Formațiile lor', myMelds:'Formațiile tale',
     meldFirst:'Trebuie să etalezi întâi (45+ cu suită) ca să poți lipi, tăia sau lua joker',
     notYourTurn:'Nu e încă rândul tău',
+    playNow:'▶ Joacă acum', leave:'Pleacă', leaveSure:'Pleci de la masă? Punctele tale de la masa asta se pierd.',
+    watching:'👁 Privești — intri la mâna următoare', hand:'Mâna', tableTotal:'Masa',
+    nextHandSoon:'mâna următoare începe imediat…', again:'Pleacă de la masă',
     tableGone:'Masa nu mai există (serverul a repornit). Înapoi la lobby…',
   }
 };
@@ -310,6 +318,13 @@ function connect(cb){
 }
 function sendMsg(m){ connect(()=> ws.send(JSON.stringify(m))); }
 function createTable(n){ sendMsg({type:'createTable', playerCount:n, options:{refusalAllowed:true, pairExchange:true}}); }
+function quickMatch(){ sendMsg({type:'quickMatch'}); }
+function leaveTable(){
+  if (!confirm(t('leaveSure'))) return;
+  sendMsg({type:'leave', tableId, token});
+  localStorage.removeItem('remi.session');
+  setTimeout(() => location.reload(), 300);
+}
 function joinTable(){ const c = document.getElementById('joinCode').value.trim(); if (c) sendMsg({type:'joinTable', tableId:c}); }
 function resume(){ const s = JSON.parse(localStorage.getItem('remi.session')||'null'); if (s){ tableId=s.tableId; token=s.token; sendMsg({type:'rejoin', tableId, token}); } }
 function act(a){ sendMsg({type:'action', tableId, token, ...a}); }
@@ -331,8 +346,10 @@ function tileEl(tile, opts = {}){
   return d;
 }
 
+function ME(v){ return v.myIndex !== null && v.myIndex !== undefined ? v.myIndex : -1; }
 function render(v){
-  if (v.state === 'waiting'){ applyLang(); return; }
+  if (v.state === 'playing') hide('mScores');
+  if (v.state === 'waiting'){ applyLang(); renderWaiting(v); return; }
   $('lobby').classList.remove('active'); $('game').classList.add('active');
   applyLang();
   $('tableInfo').textContent = `${tableId} · ${v.doubleGame ? '×2 ' : ''}${v.state}`;
@@ -343,12 +360,19 @@ function render(v){
     const d = document.createElement('div');
     d.className = 'opp' + (v.currentPlayer === p.index ? ' turn' : '') +
       (p.eliminated || !p.connected ? ' gone' : '') + (p.hasMelded ? ' melded' : '');
+    const label = p.me ? t('you') : 'P' + p.tableSeat;
     const count = p.handCount === null ? '▮▮▮' : `<b style="color:var(--warn)">${p.handCount}</b> ▮`;
-    d.innerHTML = `<div class="av">${p.index === seat ? t('you')[0] : 'P'+p.index}</div>
-      <div>${p.index === seat ? t('you') : 'P'+p.index}<br>${p.index === seat ? '<b>'+p.handCount+'</b> ▮' : count}</div>
+    d.innerHTML = `<div class="av">${label[0]}</div>
+      <div>${label}<br>${p.me ? '<b>'+p.handCount+'</b> ▮' : count}</div>
       <span class="meld-dot"></span>`;
     opps.appendChild(d);
   });
+  if (v.spectator){
+    const b = document.createElement('div');
+    b.className = 'opp'; b.style.background = 'rgba(242,193,78,.18)';
+    b.textContent = t('watching');
+    opps.appendChild(b);
+  }
 
   // pre-game windows
   if (v.state === 'refusal'){ if (v.canRefuse) show('mRefusal'); return; }
@@ -363,10 +387,11 @@ function render(v){
   fzT.innerHTML=''; fzM.innerHTML='';
   (v.table || []).forEach((f) => {
     const row = document.createElement('div'); row.className='formation'; row.dataset.index=f.index;
-    row.innerHTML = `<span class="fowner">${f.owner===seat?t('you'):'P'+f.owner}</span>`;
+    const ownerSeat = v.players[f.owner] ? v.players[f.owner].tableSeat : f.owner;
+    row.innerHTML = `<span class="fowner">${f.owner===ME(v)?t('you'):'P'+ownerSeat}</span>`;
     f.tiles.forEach(x => row.appendChild(tileEl(x, {small:true})));
     row.onclick = () => tapFormation(f.index);
-    (f.owner === seat ? fzM : fzT).appendChild(row);
+    (f.owner === ME(V) ? fzM : fzT).appendChild(row);
   });
   const ch = $('chain'); ch.innerHTML='';
   (v.chain || []).forEach((c, i, arr) => {
@@ -389,7 +414,7 @@ function render(v){
 }
 
 function renderRack(v){
-  const me = v.players[seat];
+  const me = ME(v) >= 0 ? v.players[ME(v)] : { hand: [] };
   const hand = me.hand || [];
   // reconcile local order with server hand (gap tokens survive)
   const ids = hand.map(x => x.id);
@@ -417,7 +442,7 @@ function renderStaging(){
   const s = $('staging');
   s.classList.toggle('on', staged.length > 0 || boardMode);
   s.innerHTML = boardMode ? `<b style="font-size:12px">${t('boardPick')}</b>` : '';
-  const me = V.players[seat]; const byId = Object.fromEntries((me.hand||[]).map(x=>[x.id,x]));
+  const me = ME(V) >= 0 ? V.players[ME(V)] : { hand: [] }; const byId = Object.fromEntries((me.hand||[]).map(x=>[x.id,x]));
   staged.forEach(g => {
     const w = document.createElement('div'); w.className='staged-group';
     g.forEach(id => w.appendChild(tileEl(byId[id], {small:true})));
@@ -430,7 +455,7 @@ function renderStaging(){
 }
 
 function renderActions(v){
-  const my = v.currentPlayer === seat && v.status === 'active';
+  const my = ME(v) >= 0 && v.currentPlayer === ME(v) && v.status === 'active';
   const legal = my ? (v.legalActions || []) : [];
   $('btnDraw').disabled    = !legal.includes('drawFromStock');
   $('btnChain').disabled   = !legal.includes('takeFromChain');
@@ -439,8 +464,9 @@ function renderActions(v){
   $('btnStage').disabled = !canMeldPhase;
   $('btnMeld').disabled  = !(canMeldPhase && (staged.length > 0));
   $('btnClear').disabled = staged.length === 0 && selected.length === 0 && !boardMode;
-  $('btnBoard').disabled = !(canMeldPhase && !v.players[seat].hasMelded);
-  $('btnBoard').style.display = v.players[seat].hasMelded ? 'none' : '';
+  const meP = ME(v) >= 0 ? v.players[ME(v)] : null;
+  $('btnBoard').disabled = !(canMeldPhase && meP && !meP.hasMelded);
+  $('btnBoard').style.display = (meP && meP.hasMelded) ? 'none' : '';
 }
 
 /* ================= timer ================= */
@@ -499,7 +525,7 @@ function toggleSelect(id){
   if (i >= 0) selected.splice(i, 1); else selected.push(id);
   renderRack(V); renderActions(V);
 }
-function tileData(id){ return (V.players[seat].hand||[]).find(x => x.id === id); }
+function tileData(id){ const m = ME(V) >= 0 ? V.players[ME(V)] : {hand:[]}; return (m.hand||[]).find(x => x.id === id); }
 function sortRuns(){ // color, then number (1 low)
   rackOrder = rackOrder.filter(id => !id.startsWith('gap:'));
   rackOrder.sort((a,b) => {
@@ -526,8 +552,9 @@ function sortGroups(){ // number, then color
 /* ================= game actions ================= */
 function tapChainTile(chainIndex){
   if (!V) return;
-  if (V.currentPlayer !== seat) return toast(t('notYourTurn'));
-  if (!V.players[seat].hasMelded) return toast(t('meldFirst'));
+  if (ME(V) < 0) return toast(t('watching'));
+  if (V.currentPlayer !== ME(V)) return toast(t('notYourTurn'));
+  if (!V.players[ME(V)].hasMelded) return toast(t('meldFirst'));
   if (V.phase !== 'await_draw') return toast(t('chainWhenDraw'));
   act({action:'takeChain', chainIndex});
 }
@@ -557,7 +584,8 @@ function confirmBoardClose(){
 }
 function tapFormation(index){
   if (selected.length !== 1) return;
-  if (!V.players[seat].hasMelded){ toast(t('meldFirst')); return; }
+  if (ME(V) < 0) return toast(t('watching'));
+  if (!V.players[ME(V)].hasMelded){ toast(t('meldFirst')); return; }
   const id = selected[0];
   const f = (V.table||[]).find(x => x.index === index);
   const hasJoker = f && f.tiles.some(x => x.isJoker);
@@ -594,6 +622,10 @@ function trySeq(list, firstError){
   act(first);
 }
 
+function renderWaiting(v){
+  document.getElementById('waiting').style.display = 'block';
+  document.getElementById('waitCode').textContent = tableId + (v.totals && v.totals.length ? ` · ${v.totals.length}/4` : '');
+}
 /* ================= exchange & refusal & scores ================= */
 function refuse(){ sendMsg({type:'refuse', tableId, token}); hide('mRefusal'); }
 let exSel = [];
@@ -601,7 +633,7 @@ function openExchange(v){
   if (v.marked) return; // already marked; wait for the window
   exSel = [];
   const wrap = $('exTiles'); wrap.innerHTML = '';
-  (v.players[seat].hand || []).forEach(x => {
+  ((ME(v) >= 0 ? v.players[ME(v)].hand : []) || []).forEach(x => {
     const el = tileEl(x, {small:true});
     el.onclick = () => {
       const i = exSel.indexOf(x.id);
@@ -618,17 +650,23 @@ function markPair(){
   hide('mExchange');
 }
 function showScores(v){
-  const rows = [`<tr><th>${t('player')}</th><th>${t('total')}</th></tr>`];
-  (v.scores||[]).forEach(s => rows.push(
-    `<tr><td>${s.player===seat?t('you'):'P'+s.player}${v.winner===s.player?' 🏆':''}</td><td><b>${s.total}</b></td></tr>`));
+  const bySeat = {}; (v.totals||[]).forEach(x => bySeat[x.seat] = x);
+  const rows = [`<tr><th>${t('player')}</th><th>${t('hand')}</th><th>${t('tableTotal')}</th></tr>`];
+  (v.scores||[]).forEach(s => {
+    const p = v.players[s.player] || {};
+    const tot = bySeat[p.tableSeat];
+    rows.push(`<tr><td>${p.me?t('you'):'P'+p.tableSeat}${v.winner===s.player?' 🏆':''}</td>
+      <td><b>${s.total}</b></td><td>${tot ? tot.points : ''}</td></tr>`);
+  });
   $('scoreTable').innerHTML = rows.join('');
+  const meWon = ME(v) >= 0 && v.winner === ME(v);
   $('scoreTitle').textContent =
-    v.winner === seat ? t('youWin') :
-    v.status === 'stock_exhausted' ? t('stockEmptyEnd') :
-    v.status === 'abandon_win' ? t('abandoned') :
-    `${t('winner')}: P${v.winner}`;
+    (meWon ? t('youWin') :
+     v.status === 'stock_exhausted' ? t('stockEmptyEnd') :
+     v.status === 'abandon_win' ? t('abandoned') :
+     `${t('winner')}: P${(v.players[v.winner]||{}).tableSeat}`) +
+    ' · ' + t('nextHandSoon');
   show('mScores');
-  localStorage.removeItem('remi.session');
 }
 
 /* ================= boot ================= */
