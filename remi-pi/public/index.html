@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>REMI PI</title>
+<title>REMI 3,14</title>
 <style>
   :root{
     --felt:#1e7a58; --felt-dark:#123f2e; --felt-line:#2f9a6e;
@@ -14,6 +14,7 @@
     --ok:#37c47f; --warn:#f2c14e; --danger:#e5533d;
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  #rackTiles .tile{touch-action:none}
   html,body{margin:0;height:100%;}
   body{
     font-family:-apple-system,"SF Pro Text",system-ui,Segoe UI,Roboto,sans-serif;
@@ -28,6 +29,7 @@
   .brand{font-family:Georgia,"Times New Roman",serif;letter-spacing:.14em;font-weight:700;
     font-size:44px;color:var(--ink)}
   .brand b{color:var(--pi)}
+  .jolly{color:var(--gold);display:inline-block;transform:rotate(-12deg);text-shadow:0 0 10px rgba(242,193,78,.6)}
   .brand small{display:block;font-family:inherit;font-size:12px;letter-spacing:.34em;color:var(--muted);margin-top:6px;font-weight:400}
   .panel{background:rgba(0,0,0,.25);border:1px solid var(--felt-line);border-radius:14px;padding:18px;width:min(340px,90vw);display:flex;flex-direction:column;gap:10px}
   .btn{border:0;border-radius:10px;padding:13px 14px;font-size:15px;font-weight:600;cursor:pointer;background:#efe9da;color:#243b31}
@@ -124,7 +126,7 @@
 
 <!-- ================= LOBBY ================= -->
 <div class="screen active" id="lobby">
-  <div class="brand">REMI <b>PI</b><small data-i18n="tagline">CLASSIC TILE RUMMY · ON PI NETWORK</small></div>
+  <div class="brand">REMI <b>3,14</b> <span class="jolly">☺</span><small data-i18n="tagline">CLASSIC TILE RUMMY · ON PI NETWORK</small></div>
   <div class="panel">
     <button class="btn" style="background:var(--gold);color:#2a2005;font-size:17px" onclick="quickMatch()" data-i18n="playNow">▶ Play now</button>
     <button class="btn primary" onclick="createTable(2)" data-i18n="create2">Create table · 2 players</button>
@@ -143,9 +145,10 @@
 <!-- ================= GAME ================= -->
 <div class="screen" id="game">
   <header>
-    <span class="hbrand">REMI <b>PI</b> <span id="connDot" style="font-size:9px">●</span></span>
+    <span class="hbrand">REMI <b>3,14</b> <span class="jolly" style="font-size:15px">☺</span> <span id="connDot" style="font-size:9px">●</span></span>
     <span id="tableInfo"></span>
-    <button class="btn ghost" style="padding:4px 10px;font-size:11px" onclick="leaveTable()" data-i18n="leave">Leave</button>
+    <span><button class="btn ghost" style="padding:4px 8px;font-size:11px" id="sndBtn" onclick="toggleSound()">🔊</button>
+    <button class="btn ghost" style="padding:4px 10px;font-size:11px" onclick="leaveTable()" data-i18n="leave">Leave</button></span>
   </header>
   <div id="opps"></div>
   <div id="timerbar"><i id="timerfill"></i></div>
@@ -213,13 +216,13 @@
 <div id="toast"></div>
 
 <script>
-const APP_VERSION = 'v0.8.0';
+const APP_VERSION = 'v0.9.0';
 /* ================= i18n ================= */
 const STR = {
   en: {
     tagline:'CLASSIC TILE RUMMY · ON PI NETWORK', create2:'Create table · 2 players', create3:'Create table · 3 players',
     create4:'Create table · 4 players', join:'Join table', code:'table code', resume:'Resume last game',
-    waiting:'Waiting for players…', tableZone:'Table', chainZone:'Discards', stock:'Stock', trump:'Trump',
+    waiting:'Table open — waiting for a 2nd player… share the code or ask a friend to hit Play now:', tableZone:'Table', chainZone:'Discards', stock:'Stock', trump:'Trump',
     draw:'Draw', takeChain:'Take from chain', chainWhenDraw:'Cut the chain instead of drawing: the tapped tile AND everything after it come to you', stage:'＋ Formation', meld:'Meld', discard:'Discard', clear:'Clear',
     boardClose:'Close from board', rackHint:'Tap = select · Drag = arrange',
     refTitle:'You were dealt 3+ pairs', refBody:'You may refuse this game. The tiles are reshuffled and the next game counts double.',
@@ -241,7 +244,7 @@ const STR = {
   ro: {
     tagline:'REMIUL DE ACASĂ · PE PI NETWORK', create2:'Creează masă · 2 jucători', create3:'Creează masă · 3 jucători',
     create4:'Creează masă · 4 jucători', join:'Intră la masă', code:'codul mesei', resume:'Continuă ultimul joc',
-    waiting:'Așteptăm jucători…', tableZone:'Masa', chainZone:'Șirul', stock:'Grămada', trump:'Atu',
+    waiting:'Masă deschisă — așteptăm al 2-lea jucător… dă codul cuiva sau să apese și el Joacă acum:', tableZone:'Masa', chainZone:'Șirul', stock:'Grămada', trump:'Atu',
     draw:'Trage', takeChain:'Taie din șir', chainWhenDraw:'Taie din șir în locul tragerii: piesa atinsă ȘI tot ce urmează după ea vin la tine', stage:'＋ Formație', meld:'Etalează', discard:'Aruncă', clear:'Anulează',
     boardClose:'Închide pe tablă', rackHint:'Atinge = selectezi · Trage = aranjezi',
     refTitle:'Ai primit 3+ duble', refBody:'Poți refuza jocul. Piesele se reamestecă, iar jocul următor e dublu.',
@@ -272,6 +275,30 @@ function toggleLang(){ lang = lang === 'en' ? 'ro' : 'en'; localStorage.setItem(
 
 /* ================= connection ================= */
 let ws, tableId, token, seat, V = null;
+/* --- sound: tiny synth, no assets --- */
+let soundOn = localStorage.getItem('remi.sound') !== 'off';
+let AC = null;
+function toggleSound(){ soundOn = !soundOn; localStorage.setItem('remi.sound', soundOn ? 'on' : 'off'); document.getElementById('sndBtn').textContent = soundOn ? '🔊' : '🔇'; }
+function beep(freq, dur = 0.08, type = 'sine', vol = 0.12){
+  if (!soundOn) return;
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, AC.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + dur);
+    o.connect(g); g.connect(AC.destination);
+    o.start(); o.stop(AC.currentTime + dur);
+  } catch(e){}
+}
+const snd = {
+  tap:   () => beep(660, .05, 'triangle', .08),
+  turn:  () => { beep(523, .1); setTimeout(()=>beep(784, .14), 110); },
+  meld:  () => { beep(523,.09); setTimeout(()=>beep(659,.09),90); setTimeout(()=>beep(784,.16),180); },
+  win:   () => { [523,659,784,1047].forEach((f,i)=>setTimeout(()=>beep(f,.18),i*140)); },
+  lose:  () => { beep(330,.2,'sawtooth',.07); setTimeout(()=>beep(262,.3,'sawtooth',.07),200); },
+};
+let lastTurnWasMine = false;
 let selected = [];       // tile ids in selection order (= placement order)
 let staged = [];         // [[ids]] formations waiting to meld
 let rackOrder = [];      // local arrangement (ids)
@@ -297,6 +324,7 @@ function connect(cb){
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.type === 'tableCreated'){ sendMsg({type:'joinTable', tableId: m.tableId}); }
+    if (m.type === 'joined') joining = false;
     if (m.type === 'joined' || m.type === 'rejoined'){
       tableId = m.tableId; seat = m.seat;
       if (m.token) token = m.token;
@@ -318,7 +346,19 @@ function connect(cb){
 }
 function sendMsg(m){ connect(()=> ws.send(JSON.stringify(m))); }
 function createTable(n){ sendMsg({type:'createTable', playerCount:n, options:{refusalAllowed:true, pairExchange:true}}); }
-function quickMatch(){ sendMsg({type:'quickMatch'}); }
+let joining = false;
+function quickMatch(){
+  if (joining) return;
+  if (token && tableId){ sendMsg({type:'rejoin', tableId, token}); return; } // already seated somewhere
+  joining = true;
+  setTimeout(() => joining = false, 4000);
+  sendMsg({type:'quickMatch', name: clientId()});
+}
+function clientId(){
+  let id = localStorage.getItem('remi.clientId');
+  if (!id){ id = 'p-' + Math.random().toString(36).slice(2, 8); localStorage.setItem('remi.clientId', id); }
+  return id;
+}
 function leaveTable(){
   if (!confirm(t('leaveSure'))) return;
   sendMsg({type:'leave', tableId, token});
@@ -348,6 +388,7 @@ function tileEl(tile, opts = {}){
 
 function ME(v){ return v.myIndex !== null && v.myIndex !== undefined ? v.myIndex : -1; }
 function render(v){
+  document.getElementById('langBtn').style.display = 'none'; // lobby only — no overlap with Leave
   if (v.state === 'playing') hide('mScores');
   if (v.state === 'waiting'){ applyLang(); renderWaiting(v); return; }
   $('lobby').classList.remove('active'); $('game').classList.add('active');
@@ -362,8 +403,13 @@ function render(v){
       (p.eliminated || !p.connected ? ' gone' : '') + (p.hasMelded ? ' melded' : '');
     const label = p.me ? t('you') : 'P' + p.tableSeat;
     const count = p.handCount === null ? '▮▮▮' : `<b style="color:var(--warn)">${p.handCount}</b> ▮`;
+    const tot = (v.totals || []).find(x => x.seat === p.tableSeat);
+    const atu = v.trumpHolderIndex === p.index ? ' <span style="color:var(--gold);font-weight:800">ATU+50</span>' : '';
+    const pts = p.me
+      ? `<span style="color:var(--gold)">★${v.myMeldedPoints ?? 0}</span> · Σ${tot ? tot.points : 0}`
+      : `Σ${tot ? tot.points : 0}`;
     d.innerHTML = `<div class="av">${label[0]}</div>
-      <div>${label}<br>${p.me ? '<b>'+p.handCount+'</b> ▮' : count}</div>
+      <div>${label}${atu}<br>${p.me ? '<b>'+p.handCount+'</b> ▮' : count} · ${pts}</div>
       <span class="meld-dot"></span>`;
     opps.appendChild(d);
   });
@@ -409,6 +455,9 @@ function render(v){
   renderStaging();
   renderActions(v);
   runTimer(v);
+  const myTurnNow = ME(v) >= 0 && v.currentPlayer === ME(v) && v.status === 'active';
+  if (myTurnNow && !lastTurnWasMine) snd.turn();
+  lastTurnWasMine = myTurnNow;
 
   if (v.state === 'finished') showScores(v);
 }
@@ -520,9 +569,10 @@ function toggleSelect(id){
   if (id.startsWith('gap:')){ // tapping a gap removes it
     rackOrder = rackOrder.filter(x => x !== id); renderRack(V); return;
   }
-  if (staged.flat().includes(id)) return;
+  const g = staged.findIndex(grp => grp.includes(id));
+  if (g >= 0){ staged.splice(g, 1); renderRack(V); renderStaging(); renderActions(V); return; }
   const i = selected.indexOf(id);
-  if (i >= 0) selected.splice(i, 1); else selected.push(id);
+  if (i >= 0) selected.splice(i, 1); else { selected.push(id); snd.tap(); }
   renderRack(V); renderActions(V);
 }
 function tileData(id){ const m = ME(V) >= 0 ? V.players[ME(V)] : {hand:[]}; return (m.hand||[]).find(x => x.id === id); }
@@ -666,12 +716,14 @@ function showScores(v){
      v.status === 'abandon_win' ? t('abandoned') :
      `${t('winner')}: P${(v.players[v.winner]||{}).tableSeat}`) +
     ' · ' + t('nextHandSoon');
+  const won = ME(v) >= 0 && v.winner === ME(v);
+  (won ? snd.win : snd.lose)();
   show('mScores');
 }
 
 /* ================= boot ================= */
 applyLang();
-document.getElementById('verTag').textContent = 'REMI PI ' + APP_VERSION;
+document.getElementById('verTag').textContent = 'REMI 3,14 ' + APP_VERSION;
 if (localStorage.getItem('remi.session')) $('resumeBtn').style.display = '';
 </script>
 </body>
