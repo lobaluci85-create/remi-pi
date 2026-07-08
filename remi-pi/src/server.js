@@ -10,6 +10,11 @@ const { Protocol } = require('./protocol');
 const { TIMING, TABLE_STATE } = require('./table');
 
 const PORT = process.env.PORT || 8080;
+
+// a game server must survive anything a timer or handler throws
+process.on('uncaughtException', (e) => console.error('[uncaught]', e));
+process.on('unhandledRejection', (e) => console.error('[unhandled]', e));
+const safe = (fn) => { try { return fn(); } catch (e) { console.error('[timer]', e.message); } };
 const protocol = new Protocol();
 
 // connection registry: tableId → seat → ws
@@ -44,14 +49,14 @@ function reschedule(tableId) {
 
   const state = entry.table.state;
   if (state === TABLE_STATE.PLAYING) {
-    t.turn = setTimeout(() => deliver(protocol.turnTimeout(tableId).broadcasts), TIMING.TURN_MS);
+    t.turn = setTimeout(() => safe(() => deliver(protocol.turnTimeout(tableId).broadcasts)), TIMING.TURN_MS);
   } else if (state === TABLE_STATE.EXCHANGE) {
-    t.exchange = setTimeout(() => deliver(protocol.exchangeTimeout(tableId).broadcasts), TIMING.EXCHANGE_MS);
+    t.exchange = setTimeout(() => safe(() => deliver(protocol.exchangeTimeout(tableId).broadcasts)), TIMING.EXCHANGE_MS);
   } else if (state === TABLE_STATE.REFUSAL) {
-    t.refusal = setTimeout(() => deliver(protocol.refusalTimeout(tableId).broadcasts), 15_000);
+    t.refusal = setTimeout(() => safe(() => deliver(protocol.refusalTimeout(tableId).broadcasts)), 15_000);
   } else if (state === TABLE_STATE.FINISHED) {
     // multi-hand tables: deal the next hand after a short scoreboard pause
-    t.turn = setTimeout(() => deliver(protocol.nextHand(tableId).broadcasts), TIMING.NEXT_HAND_MS);
+    t.turn = setTimeout(() => safe(() => deliver(protocol.nextHand(tableId).broadcasts)), TIMING.NEXT_HAND_MS);
   }
 }
 
@@ -103,9 +108,9 @@ wss.on('connection', (ws) => {
       const { seat, broadcasts } = protocol.playerDisconnected(s.tableId, s.token);
       deliver(broadcasts);
       const t = timersFor(s.tableId);
-      t.grace.set(seat, setTimeout(() => {
+      t.grace.set(seat, setTimeout(() => safe(() => {
         deliver(protocol.graceExpired(s.tableId, seat).broadcasts);
-      }, TIMING.GRACE_MS));
+      }), TIMING.GRACE_MS));
     } catch { /* table may be gone */ }
   });
 });
