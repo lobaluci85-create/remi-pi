@@ -110,6 +110,12 @@ class GameEngine {
     return taken;
   }
 
+  /** Timeout recovery: drop this turn's obligations so auto-play can't crash. */
+  clearTurnObligations() {
+    this.mustUseThisTurn = new Map();
+    this.mustCloseThisTurn = false;
+  }
+
   /** Public snapshot for the current player's legal options. */
   legalActions(playerIndex = this.currentPlayer) {
     if (this.status !== STATUS.ACTIVE || playerIndex !== this.currentPlayer) return [];
