@@ -83,15 +83,50 @@ class Protocol {
         return { reply: { type: 'state', view: viewFor(entry.table, seat) }, broadcasts: [] };
       }
 
+      case 'quickMatch': {
+        // find an open quick-match table, else create one
+        let tableId = null;
+        for (const [id, e] of this.tables) {
+          if (!e.table.quickMatch) continue;
+          const seated = e.table.seats.filter(Boolean).length;
+          const hasHole = e.table.seats.includes(null);
+          if (seated < e.table.maxSeats || hasHole) { tableId = id; break; }
+        }
+        if (!tableId) {
+          tableId = crypto.randomUUID().slice(0, 8);
+          const table = new Table({
+            quickMatch: true,
+            options: { refusalAllowed: true, pairExchange: false },
+            rng: this.rng,
+          });
+          this.tables.set(tableId, { table, tokens: new Map() });
+        }
+        const entry = this.entry(tableId);
+        const { seat } = entry.table.join(msg.name || `player-${Date.now() % 1000}`);
+        const token = crypto.randomUUID();
+        entry.tokens.set(token, seat);
+        return {
+          reply: { type: 'joined', tableId, seat, token },
+          broadcasts: this.broadcastsFor(entry, tableId),
+        };
+      }
+
+      case 'leave': {
+        const { entry, seat } = this.auth(msg.tableId, msg.token);
+        entry.table.leave(seat);
+        entry.tokens.delete(msg.token);
+        return { reply: { type: 'left' }, broadcasts: this.broadcastsFor(entry, msg.tableId) };
+      }
+
       case 'refuse': {
         const { entry, seat } = this.auth(msg.tableId, msg.token);
-        entry.table.refuse(seat);
+        entry.table.refuse(entry.table.engineIndexOf(seat));
         return { reply: { type: 'ok' }, broadcasts: this.broadcastsFor(entry, msg.tableId) };
       }
 
       case 'markPair': {
         const { entry, seat } = this.auth(msg.tableId, msg.token);
-        entry.table.markPair(seat, msg.tileIds);
+        entry.table.markPair(entry.table.engineIndexOf(seat), msg.tileIds);
         // secrecy: only the marker learns anything changed
         return {
           reply: { type: 'ok', marked: true },
@@ -100,13 +135,15 @@ class Protocol {
       }
 
       case 'action': {
-        const { entry, seat } = this.auth(msg.tableId, msg.token);
+        const { entry, seat: tableSeat } = this.auth(msg.tableId, msg.token);
         const e = entry.table.engine;
         if (!e) throw new Error('Game not started');
+        const seat = entry.table.engineIndexOf(tableSeat);
+        if (seat < 0) throw new Error('You join at the next hand — watching for now');
 
         switch (msg.action) {
           case 'draw':       e.drawFromStock(seat); break;
-          case 'takeChain':  e.takeFromChain(seat); break;
+          case 'takeChain':  e.takeFromChain(seat, msg.chainIndex); break;
           case 'meld':       e.meld(seat, msg.groups); break;
           case 'attach':     e.attach(seat, msg.formation, msg.tileId, msg.position); break;
           case 'swapJoker':  e.swapJoker(seat, msg.formation, msg.tileId); break;
@@ -144,6 +181,12 @@ class Protocol {
     const entry = this.entry(tableId);
     if (entry.table.state !== TABLE_STATE.REFUSAL) return { broadcasts: [] };
     entry.table.expireRefusal();
+    return { broadcasts: this.broadcastsFor(entry, tableId) };
+  }
+
+  nextHand(tableId) {
+    const entry = this.entry(tableId);
+    entry.table.nextHand();
     return { broadcasts: this.broadcastsFor(entry, tableId) };
   }
 
