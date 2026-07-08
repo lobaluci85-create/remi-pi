@@ -49,6 +49,9 @@ function reschedule(tableId) {
     t.exchange = setTimeout(() => deliver(protocol.exchangeTimeout(tableId).broadcasts), TIMING.EXCHANGE_MS);
   } else if (state === TABLE_STATE.REFUSAL) {
     t.refusal = setTimeout(() => deliver(protocol.refusalTimeout(tableId).broadcasts), 15_000);
+  } else if (state === TABLE_STATE.FINISHED) {
+    // multi-hand tables: deal the next hand after a short scoreboard pause
+    t.turn = setTimeout(() => deliver(protocol.nextHand(tableId).broadcasts), TIMING.NEXT_HAND_MS);
   }
 }
 
