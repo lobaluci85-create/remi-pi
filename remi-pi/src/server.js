@@ -107,6 +107,11 @@ wss.on('connection', (ws) => {
   });
 });
 
+// keepalive: ping every 25s so proxies don't drop idle game sockets
+setInterval(() => {
+  wss.clients.forEach((ws) => { if (ws.readyState === 1) ws.ping(); });
+}, 25_000);
+
 httpServer.listen(PORT, () => {
   console.log(`Remi server: http://localhost:${PORT}  (WebSocket on the same port)`);
 });
