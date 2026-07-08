@@ -23,41 +23,91 @@ const TIMING = {
 };
 
 class Table {
-  constructor({ playerCount, options = {}, rng = Math.random }) {
-    if (playerCount < 2 || playerCount > 4) {
+  /**
+   * Two flavors, one class:
+   * - classic (playerCount given): fixed seats, starts when full
+   * - quickMatch: up to 4 seats, starts at 2, players may join mid-hand
+   *   as spectators and are dealt in at the next hand
+   * ALL tables are multi-hand: hands repeat, per-seat points accumulate.
+   */
+  constructor({ playerCount, options = {}, rng = Math.random, quickMatch = false }) {
+    this.quickMatch = quickMatch;
+    this.maxSeats = quickMatch ? 4 : playerCount;
+    this.minToStart = quickMatch ? 2 : playerCount;
+    if (this.maxSeats < 2 || this.maxSeats > 4) {
       throw new Error('Player count must be 2, 3 or 4');
     }
-    this.playerCount = playerCount;
+    this.playerCount = this.maxSeats; // kept for backward compatibility
     this.options = options;
     this.rng = rng;
 
     this.state = TABLE_STATE.WAITING;
-    this.seats = [];            // [{playerId, connected, disconnectedAt}]
-    this.setup = null;          // output of newGame()
+    // stable seat slots; leaving sets the slot to null so numbers never shift
+    this.seats = [];   // [{playerId, connected, disconnectedAt, points, handsPlayed, waiting} | null]
+    this.handSeats = null; // engine player i ↔ table seat handSeats[i]
+    this.setup = null;
     this.engine = null;
     this.scores = null;
     this.nextGameDouble = false; // set when a game is refused (§2)
 
-    // pair-exchange window state: seat → [tileId, tileId]
     this.markedPairs = new Map();
-    this.exchangeReport = null; // per-seat private info after the swap
+    this.exchangeReport = null;
   }
+
+  activeSeats() { return this.seats.map((s, i) => (s ? i : -1)).filter((i) => i >= 0); }
+  seatOf(i) { const s = this.seats[i]; if (!s) throw new Error('No such seat'); return s; }
+  /** Map a table seat to its engine player index for the CURRENT hand (−1 = spectator). */
+  engineIndexOf(seat) { return this.handSeats ? this.handSeats.indexOf(seat) : seat; }
 
   // ---------- lobby ----------
 
   join(playerId) {
-    if (this.state !== TABLE_STATE.WAITING) throw new Error('Table already started');
-    if (this.seats.some((s) => s.playerId === playerId)) {
+    if (this.seats.some((s) => s && s.playerId === playerId)) {
       throw new Error('Player already seated');
     }
-    this.seats.push({ playerId, connected: true, disconnectedAt: null });
-    const seat = this.seats.length - 1;
-    if (this.seats.length === this.playerCount) this.dealNewGame();
-    return { seat };
+    const lateJoinOk = this.quickMatch && this.state !== TABLE_STATE.WAITING;
+    if (this.state !== TABLE_STATE.WAITING && !lateJoinOk) {
+      throw new Error('Table already started');
+    }
+    let seat = this.seats.findIndex((s) => s === null);
+    if (seat === -1) {
+      if (this.seats.length >= this.maxSeats) throw new Error('Table is full');
+      seat = this.seats.length;
+      this.seats.push(null);
+    }
+    this.seats[seat] = {
+      playerId, connected: true, disconnectedAt: null,
+      points: 0, handsPlayed: 0,
+      waiting: this.state !== TABLE_STATE.WAITING, // spectator until the next hand
+    };
+    if (this.state === TABLE_STATE.WAITING && this.activeSeats().length >= this.minToStart) {
+      this.dealNewGame();
+    }
+    return { seat, waiting: this.seats[seat].waiting };
+  }
+
+  /** Leave the table entirely: mid-hand → eliminated; totals disappear. */
+  leave(seat) {
+    const s = this.seats[seat];
+    if (!s) return { gone: true };
+    if (this.state === TABLE_STATE.PLAYING) {
+      const eIdx = this.engineIndexOf(seat);
+      if (eIdx >= 0 && this.engine && !this.engine.player(eIdx).eliminated) {
+        const r = this.engine.eliminate(eIdx);
+        this.seats[seat] = null;
+        if (r.gameOver) return this.finish();
+        return { left: seat };
+      }
+    }
+    this.seats[seat] = null;
+    return { left: seat };
   }
 
   dealNewGame() {
-    this.setup = newGame(this.playerCount, this.rng, this.options);
+    const participants = this.activeSeats();
+    this.handSeats = participants;
+    for (const i of participants) this.seats[i].waiting = false;
+    this.setup = newGame(participants.length, this.rng, this.options);
     if (this.nextGameDouble) {
       this.setup.doubleGame = true; // §2: the game after a refusal is double
       this.nextGameDouble = false;
@@ -215,7 +265,9 @@ class Table {
     if (!s || s.connected) return { skipped: true }; // came back in time
     if (now - s.disconnectedAt < TIMING.GRACE_MS) return { skipped: true };
 
-    const r = this.engine.eliminate(seat);
+    const eIdx = this.engineIndexOf(seat);
+    if (eIdx < 0) { this.seats[seat] = null; return { removedSpectator: seat }; }
+    const r = this.engine.eliminate(eIdx);
     if (r.gameOver) return this.finish();
     return r;
   }
@@ -227,7 +279,28 @@ class Table {
   finish() {
     this.state = TABLE_STATE.FINISHED;
     this.scores = computeScores(this.engine);
+    // accumulate this hand into the table scoreboard
+    for (const sc of this.scores) {
+      const seatIdx = this.handSeats ? this.handSeats[sc.player] : sc.player;
+      const st = this.seats[seatIdx];
+      if (st) { st.points += sc.total; st.handsPlayed += 1; }
+    }
     return { gameOver: true, status: this.engine.status, scores: this.scores };
+  }
+
+  /** Start the next hand (multi-hand tables). Needs 2+ seated players. */
+  nextHand() {
+    if (this.state !== TABLE_STATE.FINISHED) return { skipped: true };
+    if (this.activeSeats().length < 2) {
+      this.state = TABLE_STATE.WAITING; // wait for players to trickle in
+      return { waiting: true };
+    }
+    this.engine = null;
+    this.scores = null;
+    this.markedPairs = new Map();
+    this.exchangeReport = null;
+    this.dealNewGame();
+    return { newHand: true };
   }
 
   /** Call after any engine action the transport proxies directly. */
