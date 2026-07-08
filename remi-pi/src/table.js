@@ -225,16 +225,36 @@ class Table {
     this.requirePlaying();
     const e = this.engine;
     const seat = e.currentPlayer;
+    try {
+      return this.autoPlay(seat);
+    } catch (err) {
+      // e.g. the player took a chain tile / trump and timed out with the
+      // obligation unmet — drop the obligations and retry the safe move
+      try {
+        e.clearTurnObligations();
+        return this.autoPlay(seat);
+      } catch (err2) {
+        // last resort: never let a timeout kill the table
+        const r = e.eliminate(seat);
+        if (r.gameOver) return this.finish();
+        return { autoPlayed: seat, eliminated: true };
+      }
+    }
+  }
 
+  autoPlay(seat) {
+    const e = this.engine;
     let result;
     if (e.phase === PHASE.AWAIT_DRAW) {
       const r = e.drawFromStock(seat);
       if (r.gameOver) return this.finish();
       result = e.discard(seat, r.tile.id);
     } else {
-      // opening turn (or a stuck client): discard the last tile in hand
+      // opening turn (or a stuck client): discard the last tile in hand,
+      // skipping any tile under a must-use obligation
       const hand = e.player(seat).hand;
-      result = e.discard(seat, hand[hand.length - 1].id);
+      const safeTile = [...hand].reverse().find((x) => !e.mustUseThisTurn.has(x.id)) || hand[hand.length - 1];
+      result = e.discard(seat, safeTile.id);
     }
     if (result.gameOver) return this.finish();
     return { autoPlayed: seat, nextPlayer: result.nextPlayer };
