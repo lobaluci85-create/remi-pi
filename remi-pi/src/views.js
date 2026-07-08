@@ -4,6 +4,7 @@
 // server-side; each seat gets only what a player at a physical table sees.
 
 const { TABLE_STATE } = require('./table');
+const { findTrumpHolder, tileScoreValue } = require('./scoring');
 
 /** Public shape of a tile (already visible to everyone). */
 function publicTile(tile) {
@@ -84,6 +85,17 @@ function viewFor(table, seat) {
     tiles: f.tiles.map(publicTile),
   }));
   view.trumpTaken = e.trumpTakenBy !== null;
+  // §2: the trump ("atu") holder is announced — the system does it automatically
+  const th = findTrumpHolder(e);
+  view.trumpHolderIndex = th ? th.player : null;
+  // running melded points for THIS viewer (final §8 values)
+  if (myIndex >= 0) {
+    let pts = 0;
+    for (const f of e.table) {
+      for (const tile of f.tiles) if (f.contributions[tile.id] === myIndex) pts += tileScoreValue(tile);
+    }
+    view.myMeldedPoints = pts;
+  }
   view.status = e.status;
   view.legalActions = (e.status === 'active' && myIndex >= 0) ? e.legalActions(myIndex) : [];
 
