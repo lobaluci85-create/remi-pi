@@ -10,29 +10,40 @@ function publicTile(tile) {
   return { id: tile.id, number: tile.number, color: tile.color, isJoker: tile.isJoker };
 }
 
-/** What `seat` is allowed to see right now. */
+/** What `seat` (a TABLE seat) is allowed to see right now. */
 function viewFor(table, seat) {
+  const myIndex = table.engineIndexOf(seat); // engine index this hand; −1 = spectator
   const base = {
     state: table.state,
     seat,
+    myIndex: myIndex >= 0 ? myIndex : null,
+    spectator: myIndex < 0,
+    quickMatch: !!table.quickMatch,
     playerCount: table.playerCount,
     options: table.options,
+    totals: table.seats
+      .map((st, i) => st && { seat: i, points: st.points, hands: st.handsPlayed, connected: st.connected, waiting: !!st.waiting })
+      .filter(Boolean),
   };
 
-  if (table.state === TABLE_STATE.WAITING) {
-    return { ...base, seatsFilled: table.seats.length };
+  if (table.state === TABLE_STATE.WAITING || !table.setup) {
+    return { ...base, seatsFilled: table.seats.filter(Boolean).length };
   }
 
   const players = table.setup.players.map((p, i) => {
     const engineP = table.engine ? table.engine.player(i) : null;
     const hand = engineP ? engineP.hand : p.hand;
+    const tableSeat = table.handSeats ? table.handSeats[i] : i;
     return {
       index: i,
-      handCount: hand.length,                    // count only for others
-      hand: i === seat ? hand.map(publicTile) : undefined, // full hand only for self
+      tableSeat,
+      me: i === myIndex,
+      // opponents' counts stay hidden until the "final tiles" zone (≤3)
+      handCount: (i === myIndex || hand.length <= 3) ? hand.length : null,
+      hand: i === myIndex ? hand.map(publicTile) : undefined,
       hasMelded: engineP ? engineP.hasMelded : false,
       eliminated: engineP ? engineP.eliminated : false,
-      connected: table.seats[i] ? table.seats[i].connected : true,
+      connected: table.seats[tableSeat] ? table.seats[tableSeat].connected : true,
     };
   });
 
@@ -45,13 +56,13 @@ function viewFor(table, seat) {
 
   if (table.state === TABLE_STATE.REFUSAL) {
     // only tell each seat about THEIR eligibility; not who else can refuse
-    view.canRefuse = table.setup.refusalEligible.includes(seat);
+    view.canRefuse = myIndex >= 0 && table.setup.refusalEligible.includes(myIndex);
     return view;
   }
 
   if (table.state === TABLE_STATE.EXCHANGE) {
     view.exchangeOpen = true;
-    view.marked = table.markedPairs.has(seat);   // own mark only — secrecy
+    view.marked = myIndex >= 0 && table.markedPairs.has(myIndex); // own mark only — secrecy
     return view;
   }
 
@@ -74,11 +85,11 @@ function viewFor(table, seat) {
   }));
   view.trumpTaken = e.trumpTakenBy !== null;
   view.status = e.status;
-  view.legalActions = e.status === 'active' ? e.legalActions(seat) : [];
+  view.legalActions = (e.status === 'active' && myIndex >= 0) ? e.legalActions(myIndex) : [];
 
   // own private exchange report (post-swap), if any
-  if (table.exchangeReport && table.exchangeReport.has(seat)) {
-    view.exchange = table.exchangeReport.get(seat);
+  if (myIndex >= 0 && table.exchangeReport && table.exchangeReport.has(myIndex)) {
+    view.exchange = table.exchangeReport.get(myIndex);
   }
 
   if (table.state === TABLE_STATE.FINISHED) {
