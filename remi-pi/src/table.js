@@ -17,7 +17,7 @@ const TABLE_STATE = {
 
 // Default timings (§9) — the transport layer schedules these
 const TIMING = {
-  TURN_MS: 30_000,        // §9: time per turn
+  TURN_MS: 45_000,        // §9: time per turn (calibrated in live testing)
   EXCHANGE_MS: 10_000,    // §2: pair-exchange window
   GRACE_MS: 60_000,       // disconnect grace before elimination
 };
@@ -244,18 +244,18 @@ class Table {
 
   autoPlay(seat) {
     const e = this.engine;
-    let result;
     if (e.phase === PHASE.AWAIT_DRAW) {
       const r = e.drawFromStock(seat);
       if (r.gameOver) return this.finish();
-      result = e.discard(seat, r.tile.id);
-    } else {
-      // opening turn (or a stuck client): discard the last tile in hand,
-      // skipping any tile under a must-use obligation
-      const hand = e.player(seat).hand;
-      const safeTile = [...hand].reverse().find((x) => !e.mustUseThisTurn.has(x.id)) || hand[hand.length - 1];
-      result = e.discard(seat, safeTile.id);
     }
+    // discard the CHEAPEST unobligated tile — never waste a joker or a 1
+    // when anything else is available
+    const hand = e.player(seat).hand;
+    const value = (x) => (x.isJoker ? 50 : x.number === 1 ? 25 : x.number >= 10 ? 10 : 5);
+    const candidates = hand.filter((x) => !e.mustUseThisTurn.has(x.id));
+    const pool = candidates.length ? candidates : hand;
+    const pick = pool.reduce((a, b) => (value(b) < value(a) ? b : a));
+    const result = e.discard(seat, pick.id);
     if (result.gameOver) return this.finish();
     return { autoPlayed: seat, nextPlayer: result.nextPlayer };
   }
