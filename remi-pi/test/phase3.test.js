@@ -415,3 +415,29 @@ test('stock exhausted: no closing bonus, everyone counts meld − hand (§7)', (
   assert.equal(scores[0].total, 30 - 5);  // 30 melded − 3 black left in hand
   assert.equal(scores[1].total, 15 - 10); // 15 melded − 10 blue left in hand
 });
+
+// ===== §7 closing-tile guard (bug found in live play 08.07.2026) =====
+
+test('a meld that would empty the hand is rejected — keep a closing tile (§7)', () => {
+  const engine = craftedEngine({
+    hands: [[t(7, 'red'), t(8, 'red'), t(9, 'red')], [t(2, 'blue'), t(3, 'blue')]],
+    stock: [],
+  });
+  engine.player(0).hasMelded = true;
+  midGame(engine, 0);
+  assert.throws(
+    () => engine.meld(0, [[t(7, 'red').id, t(8, 'red').id, t(9, 'red').id]]),
+    /keep one tile in hand/
+  );
+  assert.equal(engine.player(0).hand.length, 3); // untouched
+});
+
+test('attaching your last tile is rejected for the same reason (§7)', () => {
+  const engine = craftedEngine({
+    hands: [[t(7, 'red')], [t(2, 'blue')]],
+    stock: [],
+  });
+  const fIdx = placeFormation(engine, 0, [t(4, 'red'), t(5, 'red'), t(6, 'red')]);
+  midGame(engine, 0);
+  assert.throws(() => engine.attach(0, fIdx, t(7, 'red').id, 'end'), /keep one tile in hand/);
+});
