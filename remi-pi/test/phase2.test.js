@@ -168,21 +168,54 @@ test('first meld under 45 or without a run is rejected by the engine', () => {
 
 // ============ Chain rules (§3 items 4–5) ============
 
-test('before melding you may only draw from the stock', () => {
+test('RULE 08.07: unmelded player may take the LAST tile to meld with it now', () => {
   const engine = craftedEngine({
     hands: [
-      [t(4, 'red'), t(5, 'red'), t(6, 'red'), t(9, 'black')],
-      [t(7, 'blue'), t(8, 'blue'), t(9, 'blue'), t(10, 'black')],
+      // 11-12 red + a 10s group: the opponent's 13 red completes a 70-point meld
+      [t(11, 'red'), t(12, 'red'), t(10, 'blue'), t(10, 'yellow'), t(10, 'black'), t(9, 'black'), t(2, 'red'), t(3, 'yellow')],
+      [t(13, 'red', 2), t(7, 'blue'), t(8, 'blue'), t(9, 'blue'), t(10, 'red')],
     ],
-    stock: [t(11, 'black'), t(12, 'black'), t(13, 'yellow')],
+    stock: [t(3, 'black'), t(4, 'black'), t(5, 'black'), t(6, 'yellow')],
+  });
+  engine.round = 2; // past round 1 so melding is allowed
+  engine.discard(0, t(9, 'black').id);
+  engine.drawFromStock(1);
+  engine.discard(1, t(13, 'red', 2).id); // the tile player 0 needs!
+
+  // unmelded player 0 may take the LAST tile
+  assert.equal(engine.canTakeFromChain(0), true);
+  const taken = engine.takeFromChain(0); // default = last
+  assert.equal(taken.tile.number, 13);
+
+  // ...but may NOT end the turn without melding it (obligation)
+  assert.throws(() => engine.discard(0, t(2, 'red').id), /must be used in a formation/);
+
+  // initial meld including the taken tile: run 11-12-13 (30) + group of 10s (15+... = 15? 10s are 10 each = 30) → 60
+  engine.meld(0, [
+    [t(11, 'red').id, t(12, 'red').id, taken.tile.id],
+    [t(10, 'blue').id, t(10, 'yellow').id, t(10, 'black').id],
+  ]);
+  const end = engine.discard(0, t(2, 'red').id);
+  assert.equal(end.nextPlayer, 1);
+});
+
+test('RULE 08.07: unmelded player may NOT cut deeper than the last tile', () => {
+  const engine = craftedEngine({
+    hands: [
+      [t(4, 'red'), t(5, 'red'), t(6, 'red'), t(9, 'black'), t(2, 'red')],
+      [t(7, 'blue'), t(8, 'blue'), t(9, 'blue'), t(10, 'black'), t(3, 'blue')],
+    ],
+    stock: [t(11, 'black'), t(12, 'black'), t(13, 'yellow'), t(6, 'yellow', 2)],
   });
   engine.discard(0, t(9, 'black').id);
   engine.drawFromStock(1);
-  engine.discard(1, t(10, 'black').id); // a takeable (non-initial) tile in the chain
-
-  // player 0 has NOT melded → cannot take from chain
-  assert.equal(engine.canTakeFromChain(0), false);
-  assert.throws(() => engine.takeFromChain(0), /only after melding/);
+  engine.discard(1, t(10, 'black').id);
+  engine.drawFromStock(0);
+  engine.discard(0, t(2, 'red').id);
+  engine.drawFromStock(1);
+  engine.discard(1, t(3, 'blue').id);
+  // chain: [9b initial, 10b, 2r, 3b] — player 0 unmelded
+  assert.throws(() => engine.takeFromChain(0, 1), /only the LAST discarded tile/);
 });
 
 test('after melding you may break the chain, but the tile must be melded this turn', () => {
