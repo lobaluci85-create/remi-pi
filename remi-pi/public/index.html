@@ -216,7 +216,15 @@
 <div id="toast"></div>
 
 <script>
-const APP_VERSION = 'v0.9.1';
+// iOS zoom killers: pinch + double-tap
+document.addEventListener('gesturestart', (e) => e.preventDefault());
+let lastTouch = 0;
+document.addEventListener('touchend', (e) => {
+  const now = Date.now();
+  if (now - lastTouch < 320) e.preventDefault();
+  lastTouch = now;
+}, { passive: false });
+const APP_VERSION = 'v0.9.2';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -236,6 +244,7 @@ const STR = {
     theirMelds:'Their formations', myMelds:'Your formations',
     meldFirst:'You must meld first (45+ with a run) before touching the table',
     notYourTurn:'Not your turn yet',
+    lastOnlyPreMeld:'Before melding you may take only the LAST tile — and must meld with it right now',
     playNow:'▶ Play now', leave:'Leave', leaveSure:'Leave this table? Your table points will be lost.',
     watching:'👁 Watching — you join at the next hand', hand:'Hand', tableTotal:'Table',
     nextHandSoon:'next hand in ~15s', again:'Leave table',
@@ -258,6 +267,7 @@ const STR = {
     theirMelds:'Formațiile lor', myMelds:'Formațiile tale',
     meldFirst:'Trebuie să etalezi întâi (45+ cu suită) ca să poți lipi, tăia sau lua joker',
     notYourTurn:'Nu e încă rândul tău',
+    lastOnlyPreMeld:'Neetalat poți lua doar ULTIMA piesă — și trebuie să te etalezi cu ea pe loc',
     playNow:'▶ Joacă acum', leave:'Pleacă', leaveSure:'Pleci de la masă? Punctele tale de la masa asta se pierd.',
     watching:'👁 Privești — intri la mâna următoare', hand:'Mâna', tableTotal:'Masa',
     nextHandSoon:'mâna următoare în ~15 secunde', again:'Pleacă de la masă',
@@ -521,8 +531,9 @@ function renderActions(v){
   $('btnChain').disabled   = !legal.includes('takeFromChain');
   $('btnDiscard').disabled = !legal.includes('discard');
   const canMeldPhase = legal.includes('discard'); // await_discard on my turn
-  $('btnStage').disabled = !canMeldPhase;
-  $('btnMeld').disabled  = !(canMeldPhase && (staged.length > 0));
+  const inHand = ME(v) >= 0 && v.status === 'active';
+  $('btnStage').disabled = !inHand;                 // arrange formations anytime
+  $('btnMeld').disabled  = !(canMeldPhase && (staged.length > 0)); // melding = your turn
   $('btnClear').disabled = staged.length === 0 && selected.length === 0 && !boardMode;
   const meP = ME(v) >= 0 ? v.players[ME(v)] : null;
   $('btnBoard').disabled = !(canMeldPhase && meP && !meP.hasMelded);
@@ -535,11 +546,11 @@ function runTimer(v){
   clearInterval(timerH);
   const fill = $('timerfill');
   if (v.state !== 'playing' || v.status !== 'active'){ fill.style.width='0%'; return; }
-  let left = 30;
+  let left = 45;
   fill.style.width = '100%';
   timerH = setInterval(() => {
     left -= 1;
-    fill.style.width = Math.max(0, (left/30)*100) + '%';
+    fill.style.width = Math.max(0, (left/45)*100) + '%';
     if (left <= 0) clearInterval(timerH);
   }, 1000);
 }
@@ -615,8 +626,9 @@ function tapChainTile(chainIndex){
   if (!V) return;
   if (ME(V) < 0) return toast(t('watching'));
   if (V.currentPlayer !== ME(V)) return toast(t('notYourTurn'));
-  if (!V.players[ME(V)].hasMelded) return toast(t('meldFirst'));
   if (V.phase !== 'await_draw') return toast(t('chainWhenDraw'));
+  const isLast = chainIndex === (V.chain || []).length - 1;
+  if (!V.players[ME(V)].hasMelded && !isLast) return toast(t('lastOnlyPreMeld'));
   act({action:'takeChain', chainIndex});
 }
 function discardSelected(){
