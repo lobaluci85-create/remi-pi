@@ -212,6 +212,13 @@ class GameEngine {
 
     const p = this.player(playerIndex);
 
+    // §7: you close by DISCARDING your final tile face down — so a meld
+    // may never empty the hand; one closing tile must always remain
+    const meldCount = tileIdGroups.reduce((n, g) => n + g.length, 0);
+    if (meldCount >= p.hand.length) {
+      throw new Error('You must keep one tile in hand to close with (§7)');
+    }
+
     // Resolve ids → tiles without removing yet (validate first)
     const groups = tileIdGroups.map((ids) =>
       ids.map((id) => {
@@ -365,6 +372,9 @@ class GameEngine {
 
     const tile = p.hand.find((x) => x.id === tileId);
     if (!tile) throw new Error(`Tile ${tileId} is not in player ${playerIndex}'s hand`);
+    if (p.hand.length <= 1) {
+      throw new Error('You must keep one tile in hand to close with (§7)');
+    }
 
     // §6: a joker cannot be attached to other players' formations
     if (tile.isJoker && f.owner !== playerIndex) {
