@@ -35,10 +35,17 @@ function viewFor(table, seat) {
     const engineP = table.engine ? table.engine.player(i) : null;
     const hand = engineP ? engineP.hand : p.hand;
     const tableSeat = table.handSeats ? table.handSeats[i] : i;
+    let meldedPoints = 0;
+    if (table.engine) {
+      for (const f of table.engine.table) {
+        for (const tile of f.tiles) if (f.contributions[tile.id] === i) meldedPoints += tileScoreValue(tile);
+      }
+    }
     return {
       index: i,
       tableSeat,
       me: i === myIndex,
+      meldedPoints,
       // opponents' counts stay hidden until the "final tiles" zone (≤3)
       handCount: (i === myIndex || hand.length <= 3) ? hand.length : null,
       hand: i === myIndex ? hand.map(publicTile) : undefined,
