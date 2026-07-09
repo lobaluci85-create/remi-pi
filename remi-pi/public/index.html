@@ -216,7 +216,7 @@
 <div id="toast"></div>
 
 <script>
-const APP_VERSION = 'v0.9.0';
+const APP_VERSION = 'v0.9.1';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -238,7 +238,7 @@ const STR = {
     notYourTurn:'Not your turn yet',
     playNow:'▶ Play now', leave:'Leave', leaveSure:'Leave this table? Your table points will be lost.',
     watching:'👁 Watching — you join at the next hand', hand:'Hand', tableTotal:'Table',
-    nextHandSoon:'next hand starts shortly…', again:'Leave table',
+    nextHandSoon:'next hand in ~15s', again:'Leave table',
     tableGone:'This table no longer exists (server restarted). Back to the lobby…',
   },
   ro: {
@@ -260,7 +260,7 @@ const STR = {
     notYourTurn:'Nu e încă rândul tău',
     playNow:'▶ Joacă acum', leave:'Pleacă', leaveSure:'Pleci de la masă? Punctele tale de la masa asta se pierd.',
     watching:'👁 Privești — intri la mâna următoare', hand:'Mâna', tableTotal:'Masa',
-    nextHandSoon:'mâna următoare începe imediat…', again:'Pleacă de la masă',
+    nextHandSoon:'mâna următoare în ~15 secunde', again:'Pleacă de la masă',
     tableGone:'Masa nu mai există (serverul a repornit). Înapoi la lobby…',
   }
 };
@@ -279,10 +279,19 @@ let ws, tableId, token, seat, V = null;
 let soundOn = localStorage.getItem('remi.sound') !== 'off';
 let AC = null;
 function toggleSound(){ soundOn = !soundOn; localStorage.setItem('remi.sound', soundOn ? 'on' : 'off'); document.getElementById('sndBtn').textContent = soundOn ? '🔊' : '🔇'; }
+function unlockAudio(){
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    if (AC.state === 'suspended') AC.resume();
+  } catch(e){}
+}
+document.addEventListener('pointerdown', unlockAudio);
+document.addEventListener('touchstart', unlockAudio);
 function beep(freq, dur = 0.08, type = 'sine', vol = 0.12){
   if (!soundOn) return;
   try {
     AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    if (AC.state === 'suspended') AC.resume();
     const o = AC.createOscillator(), g = AC.createGain();
     o.type = type; o.frequency.value = freq;
     g.gain.setValueAtTime(vol, AC.currentTime);
@@ -405,9 +414,7 @@ function render(v){
     const count = p.handCount === null ? '▮▮▮' : `<b style="color:var(--warn)">${p.handCount}</b> ▮`;
     const tot = (v.totals || []).find(x => x.seat === p.tableSeat);
     const atu = v.trumpHolderIndex === p.index ? ' <span style="color:var(--gold);font-weight:800">ATU+50</span>' : '';
-    const pts = p.me
-      ? `<span style="color:var(--gold)">★${v.myMeldedPoints ?? 0}</span> · Σ${tot ? tot.points : 0}`
-      : `Σ${tot ? tot.points : 0}`;
+    const pts = `<span style="color:var(--gold)">★${p.meldedPoints ?? 0}</span> · Σ${tot ? tot.points : 0}`;
     d.innerHTML = `<div class="av">${label[0]}</div>
       <div>${label}${atu}<br>${p.me ? '<b>'+p.handCount+'</b> ▮' : count} · ${pts}</div>
       <span class="meld-dot"></span>`;
@@ -474,7 +481,9 @@ function renderRack(v){
 
   const byId = Object.fromEntries(hand.map(x => [x.id, x]));
   const rt = $('rackTiles'); rt.innerHTML='';
+  const stagedIds = staged.flat();
   rackOrder.forEach(id => {
+    if (stagedIds.includes(id)) return; // staged tiles live in the tray only
     let el;
     if (id.startsWith('gap:')){
       el = document.createElement('div');
@@ -492,9 +501,11 @@ function renderStaging(){
   s.classList.toggle('on', staged.length > 0 || boardMode);
   s.innerHTML = boardMode ? `<b style="font-size:12px">${t('boardPick')}</b>` : '';
   const me = ME(V) >= 0 ? V.players[ME(V)] : { hand: [] }; const byId = Object.fromEntries((me.hand||[]).map(x=>[x.id,x]));
-  staged.forEach(g => {
+  staged.forEach((g, gi) => {
     const w = document.createElement('div'); w.className='staged-group';
+    w.title = 'tap to undo';
     g.forEach(id => w.appendChild(tileEl(byId[id], {small:true})));
+    w.onclick = () => { staged.splice(gi, 1); renderRack(V); renderStaging(); renderActions(V); };
     s.appendChild(w);
   });
   if (boardMode){
