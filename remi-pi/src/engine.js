@@ -133,13 +133,15 @@ class GameEngine {
 
   canTakeFromChain(playerIndex) {
     const p = this.player(playerIndex);
-    if (p.hand.length <= 2) return false;         // §7: 1–2 tiles → stock only
     if (this.chain.length === 0) return false;
-    // ✅ RULES (confirmed 08.07.2026):
-    // - melded: ANY chain tile except the game's first (tail comes along)
-    // - NOT melded yet: only the LAST discarded tile, to meld with it NOW
-    if (p.hasMelded) return this.chain.some((c) => !c.initial);
-    return !this.chain[this.chain.length - 1].initial;
+    // ✅ RULES (refined 08.07.2026): the cut tile must go into a melded
+    // formation (min 3 tiles) AND a closing tile must remain in hand —
+    // so hand + tilesTaken must be at least 4. This replaces the old
+    // blanket "no cuts at ≤2 tiles": with 2 tiles a DEEPER cut is fine.
+    const viable = (i) => p.hand.length + (this.chain.length - i) >= 4;
+    if (p.hasMelded) return this.chain.some((c, i) => !c.initial && viable(i));
+    const last = this.chain.length - 1;
+    return !this.chain[last].initial && viable(last);
   }
 
   canMeld(playerIndex) {
@@ -186,12 +188,15 @@ class GameEngine {
     if (this.phase !== PHASE.AWAIT_DRAW) throw new Error('Cannot take from the chain now');
 
     const p = this.player(playerIndex);
-    if (p.hand.length <= 2) throw new Error('With 1–2 tiles you must draw from the stock (§7)');
     const item = this.chain[chainIndex];
     if (!item) throw new Error('No such tile in the chain');
     if (item.initial) throw new Error('The first discarded tile can never be taken (§3)');
     if (!p.hasMelded && chainIndex !== this.chain.length - 1) {
       throw new Error('Before melding you may take only the LAST discarded tile — and must meld with it now (§3)');
+    }
+    const tilesTaken = this.chain.length - chainIndex;
+    if (p.hand.length + tilesTaken < 4) {
+      throw new Error('Taking here would leave you without a closing tile (§7)');
     }
 
     const taken = this.chain.splice(chainIndex); // the tile + its tail
