@@ -267,10 +267,10 @@ test('after melding you may break the chain, but the tile must be melded this tu
   assert.equal(result.nextPlayer, 1);
 });
 
-test('with 1–2 tiles in hand the chain cannot be broken (§7)', () => {
+test('REFINED §7: a cut must leave a closing tile — last-tile cut blocked at 2 in hand', () => {
   const engine = craftedEngine({
     hands: [
-      [t(7, 'red'), t(8, 'red')],           // 2 tiles — must draw from stock
+      [t(7, 'red'), t(8, 'red')],           // 2 tiles: 2+1 taken < 4 → blocked
       [t(4, 'blue'), t(5, 'blue'), t(6, 'blue'), t(9, 'black')],
     ],
     stock: [t(11, 'black'), t(12, 'black'), t(13, 'yellow')],
@@ -283,7 +283,36 @@ test('with 1–2 tiles in hand the chain cannot be broken (§7)', () => {
   ];
 
   assert.equal(engine.canTakeFromChain(0), false);
-  assert.throws(() => engine.takeFromChain(0), /must draw from the stock/);
+  assert.throws(() => engine.takeFromChain(0), /without a closing tile/);
+});
+
+test('REFINED §7: with 2 tiles a DEEPER cut works and can even close the game', () => {
+  const engine = craftedEngine({
+    hands: [
+      [t(7, 'red'), t(8, 'red')],           // 2 tiles + 2 taken = 4 ✓
+      [t(4, 'blue'), t(5, 'blue'), t(6, 'blue')],
+    ],
+    stock: [t(11, 'black'), t(12, 'black')],
+  });
+  engine.player(0).hasMelded = true;
+  engine.firstTurn = false;
+  engine.round = 3;
+  engine.phase = PHASE.AWAIT_DRAW;
+  engine.chain = [
+    { playerIndex: 1, tile: t(3, 'yellow'), initial: true },
+    { playerIndex: 1, tile: t(9, 'red', 2), initial: false },  // the cut target
+    { playerIndex: 1, tile: t(2, 'black'), initial: false },   // tail — free tile
+  ];
+
+  assert.equal(engine.canTakeFromChain(0), true);
+  const r = engine.takeFromChain(0, 1); // cut the 9 red, tail 2 black comes along
+  assert.equal(r.tile.number, 9);
+  assert.equal(engine.player(0).hand.length, 4);
+
+  engine.meld(0, [[t(7, 'red').id, t(8, 'red').id, r.tile.id]]); // 7-8-9 with the cut tile
+  const end = engine.discard(0, t(2, 'black').id);               // last tile face down
+  assert.equal(end.gameOver, true);                              // closes the game
+  assert.equal(engine.winner, 0);
 });
 
 test('auto-announce fires when a player ends a turn with ≤2 tiles (§7)', () => {
