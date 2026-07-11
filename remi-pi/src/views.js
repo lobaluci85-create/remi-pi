@@ -92,6 +92,10 @@ function viewFor(table, seat) {
     tiles: f.tiles.map(publicTile),
   }));
   view.trumpTaken = e.trumpTakenBy !== null;
+  // pending must-use tiles for the CURRENT player (return button in the UI)
+  if (myIndex >= 0 && e.currentPlayer === myIndex && e.mustUseThisTurn.size > 0) {
+    view.mustUse = [...e.mustUseThisTurn.keys()];
+  }
   // §2: the trump ("atu") holder is announced — the system does it automatically
   const th = findTrumpHolder(e);
   view.trumpHolderIndex = th ? th.player : null;
