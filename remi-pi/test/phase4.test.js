@@ -45,10 +45,12 @@ test('table starts automatically when all seats are filled', () => {
   assert.ok(table.engine);
 });
 
-test('duplicate player or late join is rejected', () => {
+test('returning player is restored; a NEW late joiner is rejected on classic tables', () => {
   const table = new Table({ playerCount: 2, rng: seededRng(1), options: { refusalAllowed: false } });
   table.join('a');
-  assert.throws(() => table.join('a'), /already seated/);
+  const again = table.join('a');            // same identity → same seat
+  assert.equal(again.restored, true);
+  assert.equal(again.seat, 0);
   table.join('b');
   assert.throws(() => table.join('c'), /already started/);
 });
