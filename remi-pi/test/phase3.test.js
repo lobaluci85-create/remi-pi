@@ -519,5 +519,6 @@ test('with a single tile in hand no cut is allowed at all', () => {
     { playerIndex: 1, tile: t(6, 'red', 2), initial: false },
   ];
   assert.equal(engine.canTakeFromChain(0), false);
-  assert.throws(() => engine.takeFromChain(0, 1), /single tile/);
+  // with one tile no formation can include the cut → feasibility blocks it
+  assert.throws(() => engine.takeFromChain(0, 1), /No valid formation/);
 });
