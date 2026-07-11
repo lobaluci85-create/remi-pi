@@ -446,7 +446,7 @@ test('CORRECTED RULE: any chain tile can be taken, not only the last', () => {
 test('CORRECTED RULE: the initial tile stays locked at any position', () => {
   const engine = craftedEngine({
     hands: [
-      [t(7, 'red'), t(8, 'red'), t(9, 'red'), t(3, 'yellow')],
+      [t(2, 'red'), t(2, 'yellow'), t(9, 'red'), t(3, 'yellow')], // 2r+2y make the cut 2-black feasible
       [t(4, 'blue'), t(5, 'blue'), t(6, 'blue'), t(2, 'black')],
     ],
     stock: [t(13, 'yellow'), t(2, 'yellow', 2)],
