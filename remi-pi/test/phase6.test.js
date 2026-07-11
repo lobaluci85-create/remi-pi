@@ -48,7 +48,7 @@ test('spectator is dealt in at the next hand; totals accumulate per seat', () =>
   table.nextHand();
   assert.equal(table.state, TABLE_STATE.PLAYING);
   assert.equal(table.setup.players.length, 3);         // now dealt in
-  assert.deepEqual(table.handSeats, [0, 1, 2]);
+  assert.deepEqual([...table.handSeats].sort(), [0, 1, 2]); // dealer rotates each hand
 
   playHandToEnd(table);
   assert.equal(table.seats[late.seat].handsPlayed, 1);
@@ -98,6 +98,16 @@ test('leaving mid-hand eliminates the player in the engine', () => {
   assert.equal(table.seats[0], null);
   assert.equal(table.engine.players.some((p) => p.eliminated), true);
   assert.equal(table.state, TABLE_STATE.PLAYING); // 2 remain, play continues
+});
+
+test('the opening player ROTATES from hand to hand', () => {
+  const table = new Table({ quickMatch: true, rng: seededRng(41), options: { refusalAllowed: false } });
+  table.join('ana'); table.join('bogdan');
+  const first1 = table.handSeats[0];
+  playHandToEnd(table);
+  table.nextHand();
+  const first2 = table.handSeats[0];
+  assert.notEqual(first1, first2); // the other player opens now
 });
 
 test('a hand cannot restart with fewer than 2 seated players', () => {
