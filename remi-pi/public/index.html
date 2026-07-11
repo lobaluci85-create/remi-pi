@@ -284,7 +284,7 @@ document.addEventListener('touchend', (e) => {
   if (now - lastTouch < 320) e.preventDefault();
   lastTouch = now;
 }, { passive: false });
-const APP_VERSION = 'v0.9.6';
+const APP_VERSION = 'v0.9.7';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -299,7 +299,7 @@ const STR = {
     mark:'Mark this pair', skip:'Skip', again:'Back to lobby',
     you:'You', winner:'Winner', scores:'Scores', player:'Player', total:'Total',
     yourTurn:'Your turn', boardPick:'Now tap ONE tile to close with, then press OK.', ok:'OK',
-    needOne:'Select exactly one tile', need3:'Select at least 3 tiles (in run order)',
+    needOne:'Select exactly one tile', need3:'Select at least 3 tiles (in run order)', need2:'Select at least 2 tiles', groupNeeds3:'Every formation needs 3+ tiles before melding — add the missing tile to the group',
     stockEmptyEnd:'Stock finished — game over', youWin:'You win!', abandoned:'Won by abandonment',
     theirMelds:'Their formations', myMelds:'Your formations',
     meldFirst:'You must meld first (45+ with a run) before touching the table',
@@ -323,7 +323,7 @@ const STR = {
     mark:'Marchează dubla', skip:'Sar peste', again:'Înapoi la lobby',
     you:'Tu', winner:'Câștigător', scores:'Punctaj', player:'Jucător', total:'Total',
     yourTurn:'E rândul tău', boardPick:'Atinge O piesă de închidere, apoi apasă OK.', ok:'OK',
-    needOne:'Selectează exact o piesă', need3:'Selectează minim 3 piese (în ordinea suitei)',
+    needOne:'Selectează exact o piesă', need3:'Selectează minim 3 piese (în ordinea suitei)', need2:'Selectează minim 2 piese', groupNeeds3:'Orice formație are nevoie de 3+ piese ca să etalezi — lipește piesa lipsă la grup',
     stockEmptyEnd:'S-a terminat grămada — joc încheiat', youWin:'Ai câștigat!', abandoned:'Câștig prin abandon',
     theirMelds:'Formațiile lor', myMelds:'Formațiile tale',
     meldFirst:'Trebuie să etalezi întâi (45+ cu suită) ca să poți lipi, tăia sau lua joker',
@@ -591,7 +591,11 @@ function renderStaging(){
     const w = document.createElement('div'); w.className='staged-group';
     w.title = 'tap to undo';
     g.forEach(id => w.appendChild(tileEl(byId[id], {small:true})));
-    w.onclick = () => { staged.splice(gi, 1); renderRack(V); renderStaging(); renderActions(V); };
+    w.onclick = () => {
+      if (selected.length){ staged[gi].push(...selected); selected = []; } // add tiles anytime
+      else { staged.splice(gi, 1); }                                        // empty tap = undo
+      renderRack(V); renderStaging(); renderActions(V);
+    };
     s.appendChild(w);
   });
   if (boardMode){
@@ -632,42 +636,58 @@ function runTimer(v){
 
 /* ================= selection, drag, sort ================= */
 function attachTileHandlers(el){
-  let startX=0, startY=0, dragging=false;
+  let sx=0, sy=0, dragging=false, ph=null, ox=0, oy=0;
+  const cleanup = () => {
+    if (!dragging) return;
+    dragging = false;
+    el.classList.remove('dragging');
+    el.style.cssText = '';
+    if (ph){ ph.parentNode.insertBefore(el, ph); ph.remove(); ph = null; }
+    const domIds = [...document.querySelectorAll('#rackTiles .tile')]
+      .map(x => x.dataset.id).filter(id => id !== '__ph');
+    const hidden = rackOrder.filter(id => !domIds.includes(id));
+    rackOrder = [...domIds, ...hidden];
+    renderRack(V);
+  };
   el.addEventListener('pointerdown', (e) => {
-    startX = e.clientX; startY = e.clientY; dragging = false;
+    sx = e.clientX; sy = e.clientY;
     el.setPointerCapture(e.pointerId);
   });
   el.addEventListener('pointermove', (e) => {
     if (!el.hasPointerCapture(e.pointerId)) return;
-    if (!dragging && Math.hypot(e.clientX-startX, e.clientY-startY) > 10){
-      dragging = true; el.classList.add('dragging');
+    if (!dragging && Math.hypot(e.clientX - sx, e.clientY - sy) > 8){
+      dragging = true;
+      const r = el.getBoundingClientRect();
+      ox = e.clientX - r.left; oy = e.clientY - r.top;
+      ph = document.createElement('div');
+      ph.className = 'tile gap'; ph.dataset.id = '__ph';
+      el.parentNode.insertBefore(ph, el);
+      el.classList.add('dragging');
+      el.style.position = 'fixed'; el.style.zIndex = 99; el.style.margin = '0';
+      el.style.width = r.width + 'px'; el.style.height = r.height + 'px';
+      el.style.left = r.left + 'px'; el.style.top = r.top + 'px';
     }
     if (!dragging) return;
-    // live DOM reorder — look UNDER the dragged tile (it sits beneath the finger)
+    // the tile rides under the finger — free movement in any direction
+    el.style.left = (e.clientX - ox) + 'px';
+    el.style.top  = (e.clientY - oy) + 'px';
     const stack = document.elementsFromPoint(e.clientX, e.clientY);
     let target = null;
     for (const n of stack){
       const hit = n.closest ? n.closest('#rackTiles .tile') : null;
-      if (hit && hit !== el){ target = hit; break; }
+      if (hit && hit !== el && hit !== ph){ target = hit; break; }
     }
     if (target){
-      const rt = target.parentNode;
-      const rect = target.getBoundingClientRect();
-      const before = e.clientX < rect.left + rect.width / 2;
-      rt.insertBefore(el, before ? target : target.nextSibling);
+      const r = target.getBoundingClientRect();
+      const before = e.clientX < r.left + r.width / 2;
+      target.parentNode.insertBefore(ph, before ? target : target.nextSibling);
     }
   });
   el.addEventListener('pointerup', () => {
-    if (dragging){
-      el.classList.remove('dragging');
-      // commit the visual order back into rackOrder (staged tiles keep place)
-      const domIds = [...document.querySelectorAll('#rackTiles .tile')].map(x => x.dataset.id);
-      const hidden = rackOrder.filter(id => !domIds.includes(id)); // staged/invisible
-      rackOrder = [...domIds, ...hidden];
-    } else {
-      toggleSelect(el.dataset.id);
-    }
+    if (dragging) cleanup();
+    else toggleSelect(el.dataset.id);
   });
+  el.addEventListener('pointercancel', cleanup);
 }
 let gapSeq = 0;
 function addGap(){ rackOrder.push('gap:' + (++gapSeq)); renderRack(V); }
@@ -720,13 +740,14 @@ function discardSelected(){
   act({action:'discard', tileId: selected[0]}); selected = [];
 }
 function stageSelection(){
-  if (selected.length < 3) return toast(t('need3'));
+  if (selected.length < 2) return toast(t('need2'));
   staged.push(selected.slice()); selected = [];
   renderRack(V); renderStaging(); renderActions(V);
 }
 function clearStaging(){ staged = []; selected = []; boardMode = false; renderRack(V); renderStaging(); renderActions(V); }
 function meldStaged(){
   if (!staged.length) return;
+  if (staged.some(g => g.length < 3)) return toast(t('groupNeeds3'));
   act({action:'meld', groups: staged.map(g => g.slice())});
   staged = [];
 }
