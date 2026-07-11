@@ -60,9 +60,10 @@ class Protocol {
 
       case 'joinTable': {
         const entry = this.entry(msg.tableId);
-        const { seat } = entry.table.join(msg.name || `player-${entry.tokens.size}`);
+        const { seat, restored } = entry.table.join(msg.name || `player-${entry.tokens.size}`);
         const token = crypto.randomUUID();
         entry.tokens.set(token, seat);
+        void restored;
         return {
           reply: { type: 'joined', tableId: msg.tableId, seat, token },
           broadcasts: this.broadcastsFor(entry, msg.tableId),
