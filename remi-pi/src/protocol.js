@@ -150,6 +150,7 @@ class Protocol {
           case 'swapJoker':  e.swapJoker(seat, msg.formation, msg.tileId); break;
           case 'takeTrump':  e.takeTrump(seat); break;
           case 'closeBoard': e.closeFromBoard(seat, msg.groups, msg.closingTileId); break;
+          case 'returnTile': e.returnObligations(seat); break;
           case 'discard':    e.discard(seat, msg.tileId); break;
           default: throw new Error(`Unknown action ${msg.action}`);
         }
