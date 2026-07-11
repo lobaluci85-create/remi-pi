@@ -286,7 +286,7 @@ test('REFINED §7: a cut must leave a closing tile — last-tile cut blocked at 
   assert.throws(() => engine.takeFromChain(0), /without a closing tile/);
 });
 
-test('REFINED §7: with 2 tiles a DEEPER cut works and can even close the game', () => {
+test('FINAL CUT RULE: provisional take → meld unlocks the tail → close', () => {
   const engine = craftedEngine({
     hands: [
       [t(7, 'red'), t(8, 'red')],           // 2 tiles + 2 taken = 4 ✓
@@ -305,14 +305,50 @@ test('REFINED §7: with 2 tiles a DEEPER cut works and can even close the game',
   ];
 
   assert.equal(engine.canTakeFromChain(0), true);
-  const r = engine.takeFromChain(0, 1); // cut the 9 red, tail 2 black comes along
+  const r = engine.takeFromChain(0, 1);      // PROVISIONAL: only the 9 red comes
   assert.equal(r.tile.number, 9);
-  assert.equal(engine.player(0).hand.length, 4);
+  assert.equal(r.tailWaiting, 1);            // the 2-black waits, still on the chain
+  assert.equal(engine.player(0).hand.length, 3);
+  assert.equal(engine.chain.length, 2);      // initial + the waiting tail
 
-  engine.meld(0, [[t(7, 'red').id, t(8, 'red').id, r.tile.id]]); // 7-8-9 with the cut tile
-  const end = engine.discard(0, t(2, 'black').id);               // last tile face down
-  assert.equal(end.gameOver, true);                              // closes the game
+  const m = engine.meld(0, [[t(7, 'red').id, t(8, 'red').id, r.tile.id]]);
+  assert.equal(m.tailGranted, 1);            // melding the cut tile unlocks the tail
+  assert.equal(engine.player(0).hand.length, 1); // the tail tile is the closer
+  assert.equal(engine.chain.length, 1);
+
+  const end = engine.discard(0, t(2, 'black').id);
+  assert.equal(end.gameOver, true);
   assert.equal(engine.winner, 0);
+});
+
+test('FINAL CUT RULE: an unused cut RETURNS to its place and the player draws', () => {
+  const engine = craftedEngine({
+    hands: [
+      [t(6, 'black'), t(8, 'black'), t(2, 'red'), t(4, 'yellow')],
+      [t(2, 'blue'), t(3, 'blue')],
+    ],
+    stock: [t(12, 'yellow')],
+  });
+  engine.player(0).hasMelded = true;
+  engine.firstTurn = false;
+  engine.round = 3;
+  engine.phase = PHASE.AWAIT_DRAW;
+  engine.chain = [
+    { playerIndex: 1, tile: t(3, 'yellow'), initial: true },
+    { playerIndex: 1, tile: t(7, 'black'), initial: false },
+    { playerIndex: 1, tile: t(9, 'yellow', 2), initial: false },
+  ];
+  const r = engine.takeFromChain(0, 1); // 7 black, feasible with 6b+8b
+  assert.equal(engine.chain.length, 2);
+
+  // change of mind (or timeout): the tile goes back exactly where it was
+  engine.returnObligations(0);
+  assert.equal(engine.player(0).hand.length, 4);
+  assert.equal(engine.chain.length, 3);
+  assert.equal(engine.chain[1].tile.number, 7); // same spot
+  assert.equal(engine.phase, PHASE.AWAIT_DRAW); // must draw from the stock now
+  engine.drawFromStock(0);
+  assert.equal(engine.player(0).hand.length, 5);
 });
 
 test('auto-announce fires when a player ends a turn with ≤2 tiles (§7)', () => {
@@ -427,18 +463,20 @@ test('CORRECTED RULE: any chain tile can be taken, not only the last', () => {
   engine.discard(1, t(2, 'black').id);
 
   // Round 3: player 0 cuts a MIDDLE tile (11 black at position 1 of 3):
-  // the cut tile AND everything after it come to the player
+  // provisionally only the cut tile arrives; the tail waits on the chain
   assert.equal(engine.chain.length, 3);
   const handBefore = engine.player(0).hand.length;
   const mid = engine.takeFromChain(0, 1);
   assert.equal(mid.tile.number, 11);
-  assert.equal(mid.tail.length, 1);              // the 2-black tail tile
-  assert.equal(engine.player(0).hand.length, handBefore + 2);
+  assert.equal(mid.tailWaiting, 1);
+  assert.equal(engine.player(0).hand.length, handBefore + 1);
+  assert.equal(engine.chain.length, 2);
+
+  // melding the cut tile (11-12-13 black) unlocks the tail
+  const m = engine.meld(0, [[t(11, 'black').id, t(12, 'black').id, t(13, 'black').id]]);
+  assert.equal(m.tailGranted, 1);
   assert.equal(engine.chain.length, 1);          // only the locked first tile stays
   assert.equal(engine.chain[0].initial, true);
-
-  // the CUT tile (11b) must be melded — 11-12-13 black satisfies the contract
-  engine.meld(0, [[t(11, 'black').id, t(12, 'black').id, t(13, 'black').id]]);
   const end = engine.discard(0, t(2, 'red').id);
   assert.equal(end.nextPlayer, 1);
 });
