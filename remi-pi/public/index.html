@@ -142,23 +142,24 @@
 <div class="screen active" id="lobby">
   <div class="brand">REMI <b>3,14</b> <svg class="jollyTile big" viewBox="0 0 64 88" xmlns="http://www.w3.org/2000/svg" aria-label="REMI 3,14 jolly">
   <rect x="2" y="2" width="60" height="84" rx="9" fill="#fbf5e4" stroke="#c9bfa6" stroke-width="2.5"/>
-  <rect x="5" y="5" width="54" height="78" rx="6" fill="none" stroke="#e8dfc8" stroke-width="1.5"/>
-  <!-- jester cap: three points -->
-  <path d="M14 40 Q10 18 22 26 Q26 12 32 24 Q38 12 42 26 Q54 18 50 40 Z" fill="#9a6bff"/>
-  <path d="M26 12 Q32 6 38 12 Q38 20 32 24 Q26 20 26 12 Z" fill="#f2c14e"/>
-  <circle cx="12" cy="22" r="3.4" fill="#f2c14e"/>
-  <circle cx="32" cy="9"  r="3.4" fill="#e02440"/>
-  <circle cx="52" cy="22" r="3.4" fill="#f2c14e"/>
-  <!-- face -->
-  <circle cx="32" cy="50" r="15" fill="#fdf9ee" stroke="#141519" stroke-width="2.2"/>
-  <circle cx="26.5" cy="47" r="2.1" fill="#141519"/>
-  <circle cx="37.5" cy="47" r="2.1" fill="#141519"/>
-  <path d="M25 54 Q32 61 39 54" fill="none" stroke="#e02440" stroke-width="2.6" stroke-linecap="round"/>
-  <!-- collar -->
-  <path d="M20 66 L26 72 L32 66 L38 72 L44 66" fill="none" stroke="#1a6df0" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
-  <!-- corner pips like a remi tile -->
-  <text x="9"  y="16" font-size="9" font-weight="800" fill="#e02440" font-family="system-ui">3</text>
-  <text x="47" y="82" font-size="9" font-weight="800" fill="#1a6df0" font-family="system-ui">14</text>
+  <rect x="5.5" y="5.5" width="53" height="77" rx="6" fill="none" stroke="#e8dfc8" stroke-width="1.2"/>
+  <!-- corner pips: top-left and bottom-right, aligned like a real tile -->
+  <text x="10" y="17" font-size="10" font-weight="800" fill="#e02440" font-family="system-ui" text-anchor="middle">3</text>
+  <text x="54" y="81" font-size="10" font-weight="800" fill="#1a6df0" font-family="system-ui" text-anchor="middle">14</text>
+  <!-- jester cap: three symmetric points around cx=32 -->
+  <g>
+    <path d="M17 42 Q13 24 24 29 Q27 16 32 27 Q37 16 40 29 Q51 24 47 42 Z" fill="#9a6bff"/>
+    <circle cx="15" cy="26" r="3" fill="#f2c14e"/>
+    <circle cx="32" cy="14" r="3" fill="#e02440"/>
+    <circle cx="49" cy="26" r="3" fill="#f2c14e"/>
+  </g>
+  <!-- face, centered on the tile axis -->
+  <circle cx="32" cy="52" r="14" fill="#fdf9ee" stroke="#141519" stroke-width="2.2"/>
+  <circle cx="26.8" cy="49" r="2" fill="#141519"/>
+  <circle cx="37.2" cy="49" r="2" fill="#141519"/>
+  <path d="M25.5 56 Q32 62.5 38.5 56" fill="none" stroke="#e02440" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- collar under the chin, symmetric -->
+  <path d="M21 70 L26.5 75.5 L32 70 L37.5 75.5 L43 70" fill="none" stroke="#1a6df0" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
 </svg><small data-i18n="tagline">CLASSIC TILE RUMMY · ON PI NETWORK</small></div>
   <div class="panel">
     <button class="btn" style="background:var(--gold);color:#2a2005;font-size:17px" onclick="quickMatch()" data-i18n="playNow">▶ Play now</button>
@@ -180,23 +181,24 @@
   <header>
     <span class="hbrand">REMI <b>3,14</b> <svg class="jollyTile" viewBox="0 0 64 88" xmlns="http://www.w3.org/2000/svg" aria-label="REMI 3,14 jolly">
   <rect x="2" y="2" width="60" height="84" rx="9" fill="#fbf5e4" stroke="#c9bfa6" stroke-width="2.5"/>
-  <rect x="5" y="5" width="54" height="78" rx="6" fill="none" stroke="#e8dfc8" stroke-width="1.5"/>
-  <!-- jester cap: three points -->
-  <path d="M14 40 Q10 18 22 26 Q26 12 32 24 Q38 12 42 26 Q54 18 50 40 Z" fill="#9a6bff"/>
-  <path d="M26 12 Q32 6 38 12 Q38 20 32 24 Q26 20 26 12 Z" fill="#f2c14e"/>
-  <circle cx="12" cy="22" r="3.4" fill="#f2c14e"/>
-  <circle cx="32" cy="9"  r="3.4" fill="#e02440"/>
-  <circle cx="52" cy="22" r="3.4" fill="#f2c14e"/>
-  <!-- face -->
-  <circle cx="32" cy="50" r="15" fill="#fdf9ee" stroke="#141519" stroke-width="2.2"/>
-  <circle cx="26.5" cy="47" r="2.1" fill="#141519"/>
-  <circle cx="37.5" cy="47" r="2.1" fill="#141519"/>
-  <path d="M25 54 Q32 61 39 54" fill="none" stroke="#e02440" stroke-width="2.6" stroke-linecap="round"/>
-  <!-- collar -->
-  <path d="M20 66 L26 72 L32 66 L38 72 L44 66" fill="none" stroke="#1a6df0" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
-  <!-- corner pips like a remi tile -->
-  <text x="9"  y="16" font-size="9" font-weight="800" fill="#e02440" font-family="system-ui">3</text>
-  <text x="47" y="82" font-size="9" font-weight="800" fill="#1a6df0" font-family="system-ui">14</text>
+  <rect x="5.5" y="5.5" width="53" height="77" rx="6" fill="none" stroke="#e8dfc8" stroke-width="1.2"/>
+  <!-- corner pips: top-left and bottom-right, aligned like a real tile -->
+  <text x="10" y="17" font-size="10" font-weight="800" fill="#e02440" font-family="system-ui" text-anchor="middle">3</text>
+  <text x="54" y="81" font-size="10" font-weight="800" fill="#1a6df0" font-family="system-ui" text-anchor="middle">14</text>
+  <!-- jester cap: three symmetric points around cx=32 -->
+  <g>
+    <path d="M17 42 Q13 24 24 29 Q27 16 32 27 Q37 16 40 29 Q51 24 47 42 Z" fill="#9a6bff"/>
+    <circle cx="15" cy="26" r="3" fill="#f2c14e"/>
+    <circle cx="32" cy="14" r="3" fill="#e02440"/>
+    <circle cx="49" cy="26" r="3" fill="#f2c14e"/>
+  </g>
+  <!-- face, centered on the tile axis -->
+  <circle cx="32" cy="52" r="14" fill="#fdf9ee" stroke="#141519" stroke-width="2.2"/>
+  <circle cx="26.8" cy="49" r="2" fill="#141519"/>
+  <circle cx="37.2" cy="49" r="2" fill="#141519"/>
+  <path d="M25.5 56 Q32 62.5 38.5 56" fill="none" stroke="#e02440" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- collar under the chin, symmetric -->
+  <path d="M21 70 L26.5 75.5 L32 70 L37.5 75.5 L43 70" fill="none" stroke="#1a6df0" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
 </svg> <span id="connDot" style="font-size:9px">●</span></span>
     <span id="tableInfo"></span>
     <span><button class="btn ghost" style="padding:4px 8px;font-size:11px" id="sndBtn" onclick="toggleSound()">🔊</button>
@@ -267,6 +269,7 @@
 <div class="modal" id="mScores"><div class="panel">
   <h3 id="scoreTitle"></h3>
   <table class="scores" id="scoreTable"></table>
+  <button class="btn primary" onclick="hide('mScores')" data-i18n="stay">✓ Stay at the table</button>
   <button class="btn ghost" onclick="leaveTable()" data-i18n="again">Leave table</button>
 </div></div>
 
@@ -281,7 +284,7 @@ document.addEventListener('touchend', (e) => {
   if (now - lastTouch < 320) e.preventDefault();
   lastTouch = now;
 }, { passive: false });
-const APP_VERSION = 'v0.9.4';
+const APP_VERSION = 'v0.9.6';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -305,7 +308,7 @@ const STR = {
     playNow:'▶ Play now', leave:'Leave', leaveSure:'Leave this table? Your table points will be lost.',
     watching:'👁 Watching — you join at the next hand', hand:'Hand', tableTotal:'Table',
     nextHandSoon:'next hand in ~15s', again:'Leave table',
-    tablePts:'table pts', handsPlayed:'hands', careerSoon:'career stats arrive with Pi profiles',
+    tablePts:'table pts', stay:'✓ Stay at the table', trumpConfirm:'Take the trump? You MUST meld with it and close this very turn!', handsPlayed:'hands', careerSoon:'career stats arrive with Pi profiles',
     tableGone:'This table no longer exists (server restarted). Back to the lobby…',
   },
   ro: {
@@ -329,7 +332,7 @@ const STR = {
     playNow:'▶ Joacă acum', leave:'Pleacă', leaveSure:'Pleci de la masă? Punctele tale de la masa asta se pierd.',
     watching:'👁 Privești — intri la mâna următoare', hand:'Mâna', tableTotal:'Masa',
     nextHandSoon:'mâna următoare în ~15 secunde', again:'Pleacă de la masă',
-    tablePts:'pct masă', handsPlayed:'mâini', careerSoon:'statisticile totale vin cu profilurile Pi',
+    tablePts:'pct masă', stay:'✓ Rămân la masă', trumpConfirm:'Iei atu-ul? Trebuie să-l etalezi și să ÎNCHIZI chiar în tura asta!', handsPlayed:'mâini', careerSoon:'statisticile totale vin cu profilurile Pi',
     tableGone:'Masa nu mai există (serverul a repornit). Înapoi la lobby…',
   }
 };
@@ -428,6 +431,8 @@ let joining = false;
 function quickMatch(){
   if (joining) return;
   if (token && tableId){ sendMsg({type:'rejoin', tableId, token}); return; } // already seated somewhere
+  const saved = JSON.parse(localStorage.getItem('remi.session') || 'null');
+  if (saved){ tableId = saved.tableId; token = saved.token; sendMsg({type:'rejoin', tableId, token}); return; }
   joining = true;
   setTimeout(() => joining = false, 4000);
   sendMsg({type:'quickMatch', name: clientId()});
@@ -505,7 +510,18 @@ function render(v){
 
   // board zones
   $('stockCount').textContent = v.stockCount;
-  const tw = $('trumpTile'); tw.innerHTML=''; tw.appendChild(tileEl(v.trump, {small:false}));
+  const tw = $('trumpTile'); tw.innerHTML='';
+  const trumpEl = tileEl(v.trump, {small:false});
+  if (!v.trumpTaken){
+    trumpEl.style.cursor = 'pointer';
+    trumpEl.onclick = () => {
+      if (ME(v) < 0) return toast(t('watching'));
+      if (v.currentPlayer !== ME(v)) return toast(t('notYourTurn'));
+      if (!v.players[ME(v)].hasMelded) return toast(t('meldFirst'));
+      if (confirm(t('trumpConfirm'))) act({action:'takeTrump'});
+    };
+  } else { trumpEl.style.opacity = .35; }
+  tw.appendChild(trumpEl);
   const fzT = $('formationsTheirs'), fzM = $('formationsMine');
   fzT.innerHTML=''; fzM.innerHTML='';
   (v.table || []).forEach((f) => {
@@ -627,10 +643,14 @@ function attachTileHandlers(el){
       dragging = true; el.classList.add('dragging');
     }
     if (!dragging) return;
-    // live DOM reorder — buttery: no re-render until the finger lifts
-    const over = document.elementFromPoint(e.clientX, e.clientY);
-    const target = over && over.closest ? over.closest('#rackTiles .tile') : null;
-    if (target && target !== el){
+    // live DOM reorder — look UNDER the dragged tile (it sits beneath the finger)
+    const stack = document.elementsFromPoint(e.clientX, e.clientY);
+    let target = null;
+    for (const n of stack){
+      const hit = n.closest ? n.closest('#rackTiles .tile') : null;
+      if (hit && hit !== el){ target = hit; break; }
+    }
+    if (target){
       const rt = target.parentNode;
       const rect = target.getBoundingClientRect();
       const before = e.clientX < rect.left + rect.width / 2;
