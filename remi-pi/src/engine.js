@@ -76,6 +76,7 @@ class GameEngine {
     this.meldedThisTurn = new Set();
 
     // Phase 3 state
+    this.pendingCut = null;         // provisional chain cut: {id, index, by}
     this.trumpTakenBy = null;        // §7: trump tile picked up at closing
     this.mustCloseThisTurn = false;  // set when the trump is taken
     this.boardClose = false;         // §7b: closed from the board
@@ -138,11 +139,10 @@ class GameEngine {
     // formation (min 3 tiles) AND a closing tile must remain in hand —
     // so hand + tilesTaken must be at least 4. This replaces the old
     // blanket "no cuts at ≤2 tiles": with 2 tiles a DEEPER cut is fine.
-    if (p.hand.length < 2) return false; // with a single tile: stock only
     const viable = (i) => {
-      if (p.hand.length + (this.chain.length - i) < 4) return false;
-      const pool = [...p.hand, ...this.chain.slice(i + 1).map((c) => c.tile)];
-      return this.canFormWith(this.chain[i].tile, pool);
+      const tailLen = this.chain.length - i - 1;
+      if (p.hand.length < 3 && tailLen < 1) return false; // closing tile math
+      return this.canFormWith(this.chain[i].tile, p.hand);
     };
     if (p.hasMelded) return this.chain.some((c, i) => !c.initial && viable(i));
     const last = this.chain.length - 1;
@@ -240,23 +240,67 @@ class GameEngine {
     if (!p.hasMelded && chainIndex !== this.chain.length - 1) {
       throw new Error('Before melding you may take only the LAST discarded tile — and must meld with it now (§3)');
     }
-    if (p.hand.length < 2) {
-      throw new Error('With a single tile you must draw from the stock (§7)');
-    }
-    const tilesTaken = this.chain.length - chainIndex;
-    if (p.hand.length + tilesTaken < 4) {
+    const tailLen = this.chain.length - chainIndex - 1;
+    if (p.hand.length < 3 && tailLen < 1) {
       throw new Error('Taking here would leave you without a closing tile (§7)');
     }
-    const pool = [...p.hand, ...this.chain.slice(chainIndex + 1).map((c) => c.tile)];
-    if (!this.canFormWith(item.tile, pool)) {
+    if (!this.canFormWith(item.tile, p.hand)) {
       throw new Error('No valid formation is possible with that tile — the cut is not allowed (§3)');
     }
 
-    const taken = this.chain.splice(chainIndex); // the tile + its tail
-    for (const c of taken) p.hand.push(c.tile);
-    this.mustUseThisTurn.set(item.tile.id, 'chain'); // only the cut tile is obligated
+    // ✅ FINAL RULE 09.07.2026 — the cut is PROVISIONAL:
+    //  1. only the cut tile comes to your hand now
+    //  2. melding a valid formation WITH it unlocks the whole tail
+    //  3. if it never enters a formation, it returns where it came from
+    //     and you must draw from the stock
+    this.chain.splice(chainIndex, 1);
+    p.hand.push(item.tile);
+    this.pendingCut = { id: item.tile.id, index: chainIndex, by: item.playerIndex };
+    this.mustUseThisTurn.set(item.tile.id, {
+      reason: 'chain', index: chainIndex, by: item.playerIndex,
+    });
     this.phase = PHASE.AWAIT_DISCARD;
-    return { tile: item.tile, tail: taken.slice(1).map((c) => c.tile) };
+    return { tile: item.tile, tailWaiting: tailLen };
+  }
+
+  /** The cut tile just entered a formation → the tail is yours. */
+  maybeGrantTail(p) {
+    if (!this.pendingCut) return 0;
+    if (!this.meldedThisTurn.has(this.pendingCut.id)) return 0;
+    const tail = this.chain.splice(this.pendingCut.index);
+    for (const c of tail) p.hand.push(c.tile);
+    this.pendingCut = null;
+    return tail.length;
+  }
+
+  /**
+   * ✅ 09.07.2026: a taken tile that does NOT end up in a formation goes
+   * BACK where it came from — and the player must draw from the stock.
+   * Used both by the player (change of mind) and by the turn timeout.
+   */
+  returnObligations(playerIndex) {
+    const p = this.player(playerIndex);
+    let mustDrawAgain = false;
+    for (const [id, ob] of this.mustUseThisTurn) {
+      if (this.meldedThisTurn.has(id)) continue;
+      const i = p.hand.findIndex((t) => t.id === id);
+      if (i === -1) continue;
+      const [tile] = p.hand.splice(i, 1);
+      if (ob.reason === 'chain') {
+        const at = Math.min(ob.index, this.chain.length);
+        this.chain.splice(at, 0, { playerIndex: ob.by, tile, initial: false });
+        this.pendingCut = null;
+        mustDrawAgain = true;
+      } else if (ob.reason === 'trump') {
+        this.trumpTakenBy = null; // back on its pile, still only takeable at closing
+        if (ob.asDraw) mustDrawAgain = true;
+      }
+      // a swapped joker stays in hand — the swap itself already happened
+    }
+    this.mustUseThisTurn = new Map();
+    this.mustCloseThisTurn = false;
+    if (mustDrawAgain) this.phase = PHASE.AWAIT_DRAW;
+    return { returned: true, mustDraw: mustDrawAgain };
   }
 
   /**
@@ -277,7 +321,9 @@ class GameEngine {
     // §7: you close by DISCARDING your final tile face down — so a meld
     // may never empty the hand; one closing tile must always remain
     const meldCount = tileIdGroups.reduce((n, g) => n + g.length, 0);
-    if (meldCount >= p.hand.length) {
+    const usesCut = this.pendingCut && tileIdGroups.some((g) => g.includes(this.pendingCut.id));
+    const tailLen = this.pendingCut ? this.chain.length - this.pendingCut.index : 0;
+    if (meldCount >= p.hand.length && !(usesCut && tailLen >= 1)) {
       throw new Error('You must keep one tile in hand to close with (§7)');
     }
 
@@ -318,7 +364,8 @@ class GameEngine {
       for (const tile of tiles) this.meldedThisTurn.add(tile.id);
     }
     p.hasMelded = true;
-    return { formations: validated.length };
+    const tailGranted = this.maybeGrantTail(p);
+    return { formations: validated.length, tailGranted };
   }
 
   /** Discard a tile and end the turn. Discarding your last tile closes the game. */
@@ -361,6 +408,7 @@ class GameEngine {
 
     // Turn bookkeeping
     this.firstTurn = false;
+    this.pendingCut = null;
     this.mustUseThisTurn = new Map();
     this.meldedThisTurn = new Set();
     this.advanceTurn(playerIndex);
@@ -470,6 +518,7 @@ class GameEngine {
     f.resolved = validated.resolved;
     f.contributions[tile.id] = playerIndex; // §6/§8: attached points go to the attacher
     this.meldedThisTurn.add(tile.id);
+    this.maybeGrantTail(p); // attaching the cut tile also unlocks the tail
   }
 
   /**
@@ -522,7 +571,7 @@ class GameEngine {
     f.resolved = v.resolved;
 
     p.hand.push(joker);
-    this.mustUseThisTurn.set(joker.id, 'joker'); // §6: immediate use required
+    this.mustUseThisTurn.set(joker.id, { reason: 'joker' }); // §6: immediate use required
     this.meldedThisTurn.add(tile.id);
     return { joker: joker.id, replacedWith: tile.id };
   }
@@ -543,9 +592,10 @@ class GameEngine {
     const p = this.player(playerIndex);
     if (!p.hasMelded) throw new Error('You may take the trump only after melding (§7)');
 
+    const asDraw = this.phase === PHASE.AWAIT_DRAW;
     p.hand.push(this.trump.tile);
     this.trumpTakenBy = playerIndex;
-    this.mustUseThisTurn.set(this.trump.tile.id, 'trump');
+    this.mustUseThisTurn.set(this.trump.tile.id, { reason: 'trump', asDraw });
     this.mustCloseThisTurn = true;
     this.phase = PHASE.AWAIT_DISCARD; // counts as the draw
     return { tile: this.trump.tile };
