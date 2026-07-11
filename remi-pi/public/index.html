@@ -88,6 +88,7 @@
   .tile.staged{opacity:.28}
   .tile.gap{background:transparent;border:1.5px dashed rgba(255,255,255,.35);box-shadow:none}
   .formation.hot{outline:2px solid var(--ok)}
+  .stock.flash{outline:3px solid var(--gold);box-shadow:0 0 16px rgba(242,193,78,.8)}
   .tile{transition:transform .12s ease}
   .tile.dragging{opacity:.9;transform:scale(1.12) rotate(2deg);z-index:30;transition:none}
 
@@ -237,6 +238,7 @@
     <button class="btn" id="btnStage" onclick="stageSelection()" data-i18n="stage">＋ Formation</button>
     <button class="btn primary" id="btnMeld" onclick="meldStaged()" data-i18n="meld">Meld</button>
     <button class="btn" id="btnDiscard" onclick="discardSelected()" data-i18n="discard">Discard</button>
+    <button class="btn ghost" id="btnReturn" style="display:none" onclick="act({action:'returnTile'})" data-i18n="returnTile">↩ Put it back</button>
     <button class="btn ghost" id="btnClear" onclick="clearStaging()" data-i18n="clear">Clear</button>
     <button class="btn ghost" id="btnBoard" onclick="boardClose()" data-i18n="boardClose">Close from board</button>
   </div>
@@ -288,7 +290,7 @@ document.addEventListener('touchend', (e) => {
   if (now - lastTouch < 320) e.preventDefault();
   lastTouch = now;
 }, { passive: false });
-const APP_VERSION = 'v0.9.8';
+const APP_VERSION = 'v0.9.9';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -312,7 +314,7 @@ const STR = {
     playNow:'▶ Play now', leave:'Leave', leaveSure:'Leave this table? Your table points will be lost.',
     watching:'👁 Watching — you join at the next hand', hand:'Hand', tableTotal:'Table',
     nextHandSoon:'next hand in ~15s', again:'Leave table',
-    tablePts:'table pts', stay:'✓ Stay at the table', trumpConfirm:'Take the trump? You MUST meld with it and close this very turn!', handsPlayed:'hands', careerSoon:'career stats arrive with Pi profiles',
+    tablePts:'table pts', stay:'✓ Stay at the table', returnTile:'↩ Put the tile back', tailHint:'Meld the cut tile NOW — the rest of the chain unlocks with it', trumpConfirm:'Take the trump? You MUST meld with it and close this very turn!', handsPlayed:'hands', careerSoon:'career stats arrive with Pi profiles',
     tableGone:'This table no longer exists (server restarted). Back to the lobby…',
   },
   ro: {
@@ -336,7 +338,7 @@ const STR = {
     playNow:'▶ Joacă acum', leave:'Pleacă', leaveSure:'Pleci de la masă? Punctele tale de la masa asta se pierd.',
     watching:'👁 Privești — intri la mâna următoare', hand:'Mâna', tableTotal:'Masa',
     nextHandSoon:'mâna următoare în ~15 secunde', again:'Pleacă de la masă',
-    tablePts:'pct masă', stay:'✓ Rămân la masă', trumpConfirm:'Iei atu-ul? Trebuie să-l etalezi și să ÎNCHIZI chiar în tura asta!', handsPlayed:'mâini', careerSoon:'statisticile totale vin cu profilurile Pi',
+    tablePts:'pct masă', stay:'✓ Rămân la masă', returnTile:'↩ Pun piesa înapoi', tailHint:'Etalează piesa tăiată ACUM — restul șirului se deblochează odată cu ea', trumpConfirm:'Iei atu-ul? Trebuie să-l etalezi și să ÎNCHIZI chiar în tura asta!', handsPlayed:'mâini', careerSoon:'statisticile totale vin cu profilurile Pi',
     tableGone:'Masa nu mai există (serverul a repornit). Înapoi la lobby…',
   }
 };
@@ -377,6 +379,7 @@ function beep(freq, dur = 0.08, type = 'sine', vol = 0.12){
   } catch(e){}
 }
 const snd = {
+  draw:  () => beep(392, .07, 'square', .07),
   tap:   () => beep(660, .05, 'triangle', .08),
   turn:  () => { beep(523, .1); setTimeout(()=>beep(784, .14), 110); },
   meld:  () => { beep(523,.09); setTimeout(()=>beep(659,.09),90); setTimeout(()=>beep(784,.16),180); },
@@ -513,7 +516,14 @@ function render(v){
   hide('mExchange');
 
   // board zones
-  $('stockCount').textContent = v.stockCount;
+  const stockEl = $('stockCount');
+  if (typeof window._prevStock === 'number' && v.stockCount < window._prevStock && ME(v) !== v.currentPlayer){
+    snd.draw();
+    stockEl.classList.add('flash');
+    setTimeout(() => stockEl.classList.remove('flash'), 600);
+  }
+  window._prevStock = v.stockCount;
+  stockEl.textContent = v.stockCount;
   const tw = $('trumpTile'); tw.innerHTML='';
   const trumpEl = tileEl(v.trump, {small:false});
   if (!v.trumpTaken){
@@ -552,6 +562,8 @@ function render(v){
   renderStaging();
   renderActions(v);
   runTimer(v);
+  if (v.mustUse && v.mustUse.length && !window._tailHintShown){ window._tailHintShown = true; toast(t('tailHint')); }
+  if (!v.mustUse || !v.mustUse.length) window._tailHintShown = false;
   const myTurnNow = ME(v) >= 0 && v.currentPlayer === ME(v) && v.status === 'active';
   if (myTurnNow && !lastTurnWasMine) snd.turn();
   lastTurnWasMine = myTurnNow;
@@ -619,6 +631,8 @@ function renderActions(v){
   $('btnStage').disabled = !inHand;                 // arrange formations anytime
   $('btnMeld').disabled  = !(canMeldPhase && (staged.length > 0)); // melding = your turn
   $('btnClear').disabled = staged.length === 0 && selected.length === 0 && !boardMode;
+  const pending = my && v.mustUse && v.mustUse.length > 0;
+  $('btnReturn').style.display = pending ? '' : 'none';
   const meP = ME(v) >= 0 ? v.players[ME(v)] : null;
   $('btnBoard').disabled = !(canMeldPhase && meP && !meP.hasMelded);
   $('btnBoard').style.display = (meP && meP.hasMelded) ? 'none' : '';
@@ -695,6 +709,13 @@ function attachTileHandlers(el){
       if (el._lastSlot === slot) return;
       el._lastSlot = slot;
       target.parentNode.insertBefore(ph, before ? target : target.nextSibling);
+    } else {
+      // over the rack but not over any tile → the empty lower shelf
+      const rt = document.getElementById('rackTiles');
+      const rr = rt.getBoundingClientRect();
+      if (e.clientX > rr.left && e.clientX < rr.right && e.clientY > rr.top && e.clientY < rr.bottom){
+        if (el._lastSlot !== 'end'){ el._lastSlot = 'end'; rt.appendChild(ph); }
+      }
     }
   });
   el.addEventListener('pointerup', () => {
