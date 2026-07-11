@@ -441,3 +441,83 @@ test('attaching your last tile is rejected for the same reason (§7)', () => {
   midGame(engine, 0);
   assert.throws(() => engine.attach(0, fIdx, t(7, 'red').id, 'end'), /keep one tile in hand/);
 });
+
+// ===== Rules refined in live play 08.07.2026 =====
+
+test('trump replaces the draw: 3 tiles → take trump → meld → close', () => {
+  const engine = craftedEngine({
+    hands: [
+      [t(12, 'red'), t(13, 'red'), t(2, 'black')], // exactly 3 tiles
+      [t(2, 'blue'), t(3, 'blue')],
+    ],
+    stock: [t(9, 'black')],
+    trumpTile: t(11, 'red', 2),
+  });
+  placeFormation(engine, 0, [t(4, 'red'), t(5, 'red'), t(6, 'red')]);
+  midGame(engine);
+  engine.phase = PHASE.AWAIT_DRAW; // start of the turn — trump INSTEAD of drawing
+
+  const taken = engine.takeTrump(0);
+  assert.equal(engine.player(0).hand.length, 4);
+  engine.meld(0, [[taken.tile.id, t(12, 'red').id, t(13, 'red').id]]);
+  const end = engine.discard(0, t(2, 'black').id);
+  assert.equal(end.gameOver, true);
+  assert.equal(engine.winner, 0);
+});
+
+test('a cut is refused when NO formation is possible with that tile', () => {
+  const engine = craftedEngine({
+    hands: [
+      [t(2, 'red'), t(5, 'blue'), t(9, 'yellow'), t(13, 'black')], // junk hand
+      [t(2, 'blue'), t(3, 'blue')],
+    ],
+    stock: [],
+  });
+  engine.player(0).hasMelded = true;
+  midGame(engine);
+  engine.phase = PHASE.AWAIT_DRAW;
+  engine.chain = [
+    { playerIndex: 1, tile: t(3, 'yellow'), initial: true },
+    { playerIndex: 1, tile: t(7, 'black'), initial: false }, // nothing matches it
+  ];
+  assert.equal(engine.canTakeFromChain(0), false);
+  assert.throws(() => engine.takeFromChain(0, 1), /No valid formation is possible/);
+});
+
+test('a cut with a matching hand is allowed by the feasibility check', () => {
+  const engine = craftedEngine({
+    hands: [
+      [t(6, 'black'), t(8, 'black'), t(2, 'red'), t(4, 'yellow')],
+      [t(2, 'blue'), t(3, 'blue')],
+    ],
+    stock: [],
+  });
+  engine.player(0).hasMelded = true;
+  midGame(engine);
+  engine.phase = PHASE.AWAIT_DRAW;
+  engine.chain = [
+    { playerIndex: 1, tile: t(3, 'yellow'), initial: true },
+    { playerIndex: 1, tile: t(7, 'black'), initial: false }, // 6-7-8 black possible
+  ];
+  assert.equal(engine.canTakeFromChain(0), true);
+  const r = engine.takeFromChain(0, 1);
+  assert.equal(r.tile.number, 7);
+});
+
+test('with a single tile in hand no cut is allowed at all', () => {
+  const engine = craftedEngine({
+    hands: [[t(7, 'red')], [t(2, 'blue'), t(3, 'blue')]],
+    stock: [t(9, 'black')],
+  });
+  engine.player(0).hasMelded = true;
+  midGame(engine);
+  engine.phase = PHASE.AWAIT_DRAW;
+  engine.chain = [
+    { playerIndex: 1, tile: t(3, 'yellow'), initial: true },
+    { playerIndex: 1, tile: t(8, 'red'), initial: false },
+    { playerIndex: 1, tile: t(9, 'red', 2), initial: false },
+    { playerIndex: 1, tile: t(6, 'red', 2), initial: false },
+  ];
+  assert.equal(engine.canTakeFromChain(0), false);
+  assert.throws(() => engine.takeFromChain(0, 1), /single tile/);
+});
