@@ -167,3 +167,36 @@ test('protocol: leave frees the seat; nextHand deals the remaining players', () 
   assert.equal(table.state, TABLE_STATE.PLAYING);
   assert.equal(table.setup.players.length, 2); // ana + carmen
 });
+
+// ===== Identity restore (score persistence fix, 09.07.2026) =====
+
+test('the same playerId rejoining gets the SAME seat with points intact', () => {
+  const table = new Table({ quickMatch: true, rng: seededRng(31), options: { refusalAllowed: false } });
+  table.join('lucian-device'); table.join('partner-device');
+  playHandToEnd(table);
+  const pointsBefore = table.seats[0].points;
+  const handsBefore = table.seats[0].handsPlayed;
+  assert.equal(handsBefore, 1);
+
+  // phone reloaded the page → totally fresh join with the SAME clientId
+  const back = table.join('lucian-device');
+  assert.equal(back.seat, 0);
+  assert.equal(back.restored, true);
+  assert.equal(table.seats[0].points, pointsBefore);   // nothing lost
+  assert.equal(table.seats[0].handsPlayed, handsBefore);
+
+  table.nextHand();
+  playHandToEnd(table);
+  assert.equal(table.seats[0].handsPlayed, 2);         // accumulation continues
+});
+
+test('protocol quickMatch with the same clientId restores the seat instead of erroring', () => {
+  const p = new Protocol({ rng: seededRng(32) });
+  const a = p.handle({ type: 'quickMatch', name: 'device-A' }).reply;
+  p.handle({ type: 'quickMatch', name: 'device-B' });
+
+  // same device presses Play now again (page reload lost everything)
+  const again = p.handle({ type: 'quickMatch', name: 'device-A' }).reply;
+  assert.equal(again.tableId, a.tableId);
+  assert.equal(again.seat, a.seat); // same seat, not a ghost duplicate
+});
