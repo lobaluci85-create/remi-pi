@@ -109,7 +109,11 @@ class Table {
   }
 
   dealNewGame() {
-    const participants = this.activeSeats();
+    // the opening player rotates every hand (fairness at the table)
+    const base = this.activeSeats();
+    const rot = (this.handsDealt || 0) % base.length;
+    const participants = [...base.slice(rot), ...base.slice(0, rot)];
+    this.handsDealt = (this.handsDealt || 0) + 1;
     this.handSeats = participants;
     for (const i of participants) this.seats[i].waiting = false;
     this.setup = newGame(participants.length, this.rng, this.options);
@@ -233,10 +237,11 @@ class Table {
     try {
       return this.autoPlay(seat);
     } catch (err) {
-      // e.g. the player took a chain tile / trump and timed out with the
-      // obligation unmet — drop the obligations and retry the safe move
+      // the player took a chain tile / trump and timed out with the
+      // obligation unmet — the tile goes BACK where it came from, then
+      // the safe move (draw + discard) plays out
       try {
-        e.clearTurnObligations();
+        e.returnObligations(seat);
         return this.autoPlay(seat);
       } catch (err2) {
         // last resort: never let a timeout kill the table
