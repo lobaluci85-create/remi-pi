@@ -138,7 +138,12 @@ class GameEngine {
     // formation (min 3 tiles) AND a closing tile must remain in hand —
     // so hand + tilesTaken must be at least 4. This replaces the old
     // blanket "no cuts at ≤2 tiles": with 2 tiles a DEEPER cut is fine.
-    const viable = (i) => p.hand.length + (this.chain.length - i) >= 4;
+    if (p.hand.length < 2) return false; // with a single tile: stock only
+    const viable = (i) => {
+      if (p.hand.length + (this.chain.length - i) < 4) return false;
+      const pool = [...p.hand, ...this.chain.slice(i + 1).map((c) => c.tile)];
+      return this.canFormWith(this.chain[i].tile, pool);
+    };
     if (p.hasMelded) return this.chain.some((c, i) => !c.initial && viable(i));
     const last = this.chain.length - 1;
     return !this.chain[last].initial && viable(last);
@@ -173,6 +178,47 @@ class GameEngine {
   }
 
   /**
+   * Can `cutTile` form at least one valid 3-tile formation using `pool`?
+   * (necessary condition for a chain cut — confirmed 08.07.2026)
+   */
+  canFormWith(cutTile, pool) {
+    const jokers = pool.filter((t) => t.isJoker).length;
+    if (cutTile.isJoker) {
+      const reals = pool.filter((t) => !t.isJoker);
+      for (let i = 0; i < reals.length; i++) {
+        for (let k = i + 1; k < reals.length; k++) {
+          const a = reals[i], b = reals[k];
+          if (a.number === b.number && a.color !== b.color) return true;
+          if (a.color === b.color && a.number !== b.number && Math.abs(a.number - b.number) <= 2) return true;
+          if (a.color === b.color && ((a.number === 1 && b.number >= 12) || (b.number === 1 && a.number >= 12))) return true;
+        }
+      }
+      return false;
+    }
+    // GROUP: cut + 2 same-number tiles of other colors (max 1 joker)
+    const sameNum = pool.filter((t) => !t.isJoker && t.number === cutTile.number && t.color !== cutTile.color);
+    const distinct = new Set(sameNum.map((t) => t.color)).size;
+    if (distinct >= 2) return true;
+    if (distinct === 1 && jokers >= 1) return true;
+    // RUN: a 3-window of the cut's color containing its value (1 may be 1 or 14)
+    const vals = new Set(pool.filter((t) => !t.isJoker && t.color === cutTile.color).map((t) => t.number));
+    const has = (v) => v >= 1 && v <= 14 && vals.has(v === 14 ? 1 : v);
+    const cutVals = cutTile.number === 1 ? [1, 14] : [cutTile.number];
+    for (const cv of cutVals) {
+      for (let start = cv - 2; start <= cv; start++) {
+        if (start < 1 || start + 2 > 14) continue;
+        let missing = 0;
+        for (let v = start; v < start + 3; v++) {
+          if (v === cv) continue;
+          if (!has(v)) missing++;
+        }
+        if (missing <= Math.min(jokers, 1)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Break the chain (✅ rules confirmed 07.07.2026):
    * - you may take ANY chain tile except the game's first one
    * - the taken tile PLUS everything discarded after it comes to you
@@ -194,9 +240,16 @@ class GameEngine {
     if (!p.hasMelded && chainIndex !== this.chain.length - 1) {
       throw new Error('Before melding you may take only the LAST discarded tile — and must meld with it now (§3)');
     }
+    if (p.hand.length < 2) {
+      throw new Error('With a single tile you must draw from the stock (§7)');
+    }
     const tilesTaken = this.chain.length - chainIndex;
     if (p.hand.length + tilesTaken < 4) {
       throw new Error('Taking here would leave you without a closing tile (§7)');
+    }
+    const pool = [...p.hand, ...this.chain.slice(chainIndex + 1).map((c) => c.tile)];
+    if (!this.canFormWith(item.tile, pool)) {
+      throw new Error('No valid formation is possible with that tile — the cut is not allowed (§3)');
     }
 
     const taken = this.chain.splice(chainIndex); // the tile + its tail
@@ -481,7 +534,11 @@ class GameEngine {
   takeTrump(playerIndex) {
     this.requireActive();
     this.requireTurn(playerIndex);
-    if (this.phase !== PHASE.AWAIT_DISCARD) throw new Error('Draw first');
+    // ✅ 08.07.2026: taking the trump may REPLACE your draw — with 3 tiles
+    // you take it instead of drawing, meld with it, and close
+    if (this.phase !== PHASE.AWAIT_DISCARD && this.phase !== PHASE.AWAIT_DRAW) {
+      throw new Error('Not your moment to take the trump');
+    }
     if (this.trumpTakenBy !== null) throw new Error('The trump tile is no longer available');
     const p = this.player(playerIndex);
     if (!p.hasMelded) throw new Error('You may take the trump only after melding (§7)');
@@ -490,6 +547,7 @@ class GameEngine {
     this.trumpTakenBy = playerIndex;
     this.mustUseThisTurn.set(this.trump.tile.id, 'trump');
     this.mustCloseThisTurn = true;
+    this.phase = PHASE.AWAIT_DISCARD; // counts as the draw
     return { tile: this.trump.tile };
   }
 
