@@ -62,8 +62,13 @@ class Table {
   // ---------- lobby ----------
 
   join(playerId) {
-    if (this.seats.some((s) => s && s.playerId === playerId)) {
-      throw new Error('Player already seated');
+    // identity restore: the same player coming back (lost session, phone
+    // reloaded the page) gets their OWN seat back — points intact
+    const existing = this.seats.findIndex((s) => s && s.playerId === playerId);
+    if (existing >= 0) {
+      this.seats[existing].connected = true;
+      this.seats[existing].disconnectedAt = null;
+      return { seat: existing, restored: true, waiting: !!this.seats[existing].waiting };
     }
     const lateJoinOk = this.quickMatch && this.state !== TABLE_STATE.WAITING;
     if (this.state !== TABLE_STATE.WAITING && !lateJoinOk) {
