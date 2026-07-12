@@ -87,6 +87,7 @@
     width:16px;height:16px;border-radius:50%;display:flex;align-items:center;justify-content:center}
   .tile.staged{opacity:.28}
   .tile.gap{background:transparent;border:1.5px dashed rgba(255,255,255,.35);box-shadow:none}
+  .tile.gap.hot{border-color:var(--gold);background:rgba(242,193,78,.18);box-shadow:0 0 12px rgba(242,193,78,.6)}
   .formation.hot{outline:2px solid var(--ok)}
   .stock.flash{outline:3px solid var(--gold);box-shadow:0 0 16px rgba(242,193,78,.8)}
   .tile{transition:transform .12s ease}
@@ -259,6 +260,7 @@
 <!-- ================= MODALS ================= -->
 <div class="modal" id="mRefusal"><div class="panel">
   <h3 data-i18n="refTitle">You were dealt 3+ pairs</h3>
+  <div id="refTiles" style="display:flex;flex-wrap:wrap;gap:4px;justify-content:center;margin:6px 0"></div>
   <p data-i18n="refBody">You may refuse this game. The tiles are reshuffled and the next game counts double.</p>
   <button class="btn primary" onclick="refuse()" data-i18n="refuse">Refuse the game</button>
   <button class="btn ghost" onclick="hide('mRefusal')" data-i18n="keep">Keep this hand</button>
@@ -290,7 +292,7 @@ document.addEventListener('touchend', (e) => {
   if (now - lastTouch < 320) e.preventDefault();
   lastTouch = now;
 }, { passive: false });
-const APP_VERSION = 'v0.9.9';
+const APP_VERSION = 'v0.9.10';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -510,7 +512,22 @@ function render(v){
   }
 
   // pre-game windows
-  if (v.state === 'refusal'){ if (v.canRefuse) show('mRefusal'); return; }
+  if (v.state === 'refusal'){
+    if (v.canRefuse && v.myHand){
+      const wrap = $('refTiles'); wrap.innerHTML = '';
+      // highlight the pairs (identical number + color)
+      const seen = {};
+      v.myHand.forEach(x => { if (!x.isJoker){ const k = x.number + '|' + x.color; seen[k] = (seen[k]||0)+1; } });
+      v.myHand.forEach(x => {
+        const el = tileEl(x, {small:true});
+        const k = x.number + '|' + x.color;
+        if (!x.isJoker && seen[k] >= 2){ el.style.outline = '3px solid var(--gold)'; el.style.boxShadow = '0 0 10px rgba(242,193,78,.7)'; }
+        wrap.appendChild(el);
+      });
+      show('mRefusal');
+    }
+    return;
+  }
   hide('mRefusal');
   if (v.state === 'exchange'){ openExchange(v); return; }
   hide('mExchange');
@@ -662,6 +679,12 @@ function attachTileHandlers(el){
     el.classList.remove('dragging');
     el.style.cssText = '';
     if (ph){ ph.parentNode.insertBefore(el, ph); ph.remove(); ph = null; }
+    if (el._gapTarget){
+      // the tile fell INTO a gap → the gap is consumed
+      const g = document.querySelector(`#rackTiles .tile[data-id="${el._gapTarget}"]`);
+      if (g) g.remove();
+      el._gapTarget = null;
+    }
     const domIds = [...document.querySelectorAll('#rackTiles .tile')]
       .map(x => x.dataset.id).filter(id => id !== '__ph');
     const hidden = rackOrder.filter(id => !domIds.includes(id));
@@ -705,11 +728,24 @@ function attachTileHandlers(el){
       if (x < r.width * 0.38) before = true;
       else if (x > r.width * 0.62) before = false;
       else return;
+      // hovering a GAP: the tile will land IN it, consuming it
+      document.querySelectorAll('#rackTiles .tile.gap.hot').forEach(g => g.classList.remove('hot'));
+      if (target.dataset.id.startsWith('gap:')){
+        if (el._lastSlot !== 'gap' + target.dataset.id){
+          el._lastSlot = 'gap' + target.dataset.id;
+          el._gapTarget = target.dataset.id;
+          target.classList.add('hot');
+          target.parentNode.insertBefore(ph, target);
+        }
+        return;
+      }
+      el._gapTarget = null;
       const slot = target.dataset.id + (before ? ':b' : ':a');
       if (el._lastSlot === slot) return;
       el._lastSlot = slot;
       target.parentNode.insertBefore(ph, before ? target : target.nextSibling);
     } else {
+      el._gapTarget = null;
       // over the rack but not over any tile → the empty lower shelf
       const rt = document.getElementById('rackTiles');
       const rr = rt.getBoundingClientRect();
