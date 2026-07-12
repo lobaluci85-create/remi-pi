@@ -65,6 +65,8 @@ function viewFor(table, seat) {
   if (table.state === TABLE_STATE.REFUSAL) {
     // only tell each seat about THEIR eligibility; not who else can refuse
     view.canRefuse = myIndex >= 0 && table.setup.refusalEligible.includes(myIndex);
+    // you decide with your tiles in front of you, like at the table
+    if (myIndex >= 0) view.myHand = table.setup.players[myIndex].hand.map(publicTile);
     return view;
   }
 
