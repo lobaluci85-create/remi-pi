@@ -292,7 +292,7 @@ document.addEventListener('touchend', (e) => {
   if (now - lastTouch < 320) e.preventDefault();
   lastTouch = now;
 }, { passive: false });
-const APP_VERSION = 'v0.9.10';
+const APP_VERSION = 'v0.9.11';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -315,7 +315,7 @@ const STR = {
     lastOnlyPreMeld:'Before melding you may take only the LAST tile — and must meld with it right now',
     playNow:'▶ Play now', leave:'Leave', leaveSure:'Leave this table? Your table points will be lost.',
     watching:'👁 Watching — you join at the next hand', hand:'Hand', tableTotal:'Table',
-    nextHandSoon:'next hand in ~15s', again:'Leave table',
+    nextHandSoon:'next hand in ~5s', again:'Leave table',
     tablePts:'table pts', stay:'✓ Stay at the table', returnTile:'↩ Put the tile back', tailHint:'Meld the cut tile NOW — the rest of the chain unlocks with it', trumpConfirm:'Take the trump? You MUST meld with it and close this very turn!', handsPlayed:'hands', careerSoon:'career stats arrive with Pi profiles',
     tableGone:'This table no longer exists (server restarted). Back to the lobby…',
   },
@@ -339,7 +339,7 @@ const STR = {
     lastOnlyPreMeld:'Neetalat poți lua doar ULTIMA piesă — și trebuie să te etalezi cu ea pe loc',
     playNow:'▶ Joacă acum', leave:'Pleacă', leaveSure:'Pleci de la masă? Punctele tale de la masa asta se pierd.',
     watching:'👁 Privești — intri la mâna următoare', hand:'Mâna', tableTotal:'Masa',
-    nextHandSoon:'mâna următoare în ~15 secunde', again:'Pleacă de la masă',
+    nextHandSoon:'mâna următoare în ~5 secunde', again:'Pleacă de la masă',
     tablePts:'pct masă', stay:'✓ Rămân la masă', returnTile:'↩ Pun piesa înapoi', tailHint:'Etalează piesa tăiată ACUM — restul șirului se deblochează odată cu ea', trumpConfirm:'Iei atu-ul? Trebuie să-l etalezi și să ÎNCHIZI chiar în tura asta!', handsPlayed:'mâini', careerSoon:'statisticile totale vin cu profilurile Pi',
     tableGone:'Masa nu mai există (serverul a repornit). Înapoi la lobby…',
   }
@@ -481,7 +481,7 @@ function tileEl(tile, opts = {}){
 function ME(v){ return v.myIndex !== null && v.myIndex !== undefined ? v.myIndex : -1; }
 function render(v){
   document.getElementById('langBtn').style.display = 'none'; // lobby only — no overlap with Leave
-  if (v.state === 'playing') hide('mScores');
+  if (v.state !== 'finished') hide('mScores'); // new hand = scoreboard gone
   if (v.state === 'waiting'){ applyLang(); renderWaiting(v); return; }
   $('lobby').classList.remove('active'); $('game').classList.add('active');
   applyLang();
@@ -513,6 +513,20 @@ function render(v){
 
   // pre-game windows
   if (v.state === 'refusal'){
+    // the new hand is dealt: clear last hand's leftovers and show MY new tiles
+    $('formationsTheirs').innerHTML = '';
+    $('formationsMine').innerHTML = '';
+    $('chain').innerHTML = '';
+    $('stockCount').textContent = '–';
+    if (v.myHand){
+      const ids = v.myHand.map(x => x.id);
+      rackOrder = rackOrder.filter(id => ids.includes(id) || id.startsWith('gap:'));
+      for (const id of ids) if (!rackOrder.includes(id)) rackOrder.push(id);
+      const byId = Object.fromEntries(v.myHand.map(x => [x.id, x]));
+      const rt = $('rackTiles'); rt.innerHTML = '';
+      rackOrder.forEach(id => { if (id.startsWith('gap:')) return; rt.appendChild(tileEl(byId[id], {})); });
+      staged = []; selected = []; renderStaging();
+    }
     if (v.canRefuse && v.myHand){
       const wrap = $('refTiles'); wrap.innerHTML = '';
       // highlight the pairs (identical number + color)
