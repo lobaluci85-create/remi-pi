@@ -86,8 +86,6 @@
   .tile .ord{position:absolute;top:-7px;right:-7px;background:var(--gold);color:#222!important;color:#fff;font-size:10px;
     width:16px;height:16px;border-radius:50%;display:flex;align-items:center;justify-content:center}
   .tile.staged{opacity:.28}
-  .tile.gap{background:transparent;border:1.5px dashed rgba(255,255,255,.35);box-shadow:none}
-  .tile.gap.hot{border-color:var(--gold);background:rgba(242,193,78,.18);box-shadow:0 0 12px rgba(242,193,78,.6)}
   .formation.hot{outline:2px solid var(--ok)}
   .stock.flash{outline:3px solid var(--gold);box-shadow:0 0 16px rgba(242,193,78,.8)}
   .tile{transition:transform .12s ease}
@@ -114,18 +112,14 @@
     border-top:3px solid #55351a; padding:10px 8px calc(12px + env(safe-area-inset-bottom));
     box-shadow:0 -6px 18px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.25);
   }
-  #rackTiles{
-    display:flex;flex-wrap:wrap;gap:8px 5px;justify-content:center;min-height:134px; /* always two shelf rows */
-    padding:4px 6px 10px;border-radius:8px;
-    background:
-      repeating-linear-gradient(180deg,
-        transparent 0 58px,
-        rgba(0,0,0,.38) 58px 63px,      /* the shelf ledge under each row */
-        rgba(255,255,255,.10) 63px 64px,
-        transparent 64px 68px);
-    box-shadow:inset 0 2px 10px rgba(0,0,0,.35);
-  }
-  #rackTiles .tile{box-shadow:0 3px 4px rgba(0,0,0,.45), inset 0 1px 0 #fff}
+  #rackTiles{display:flex;flex-direction:column;gap:10px;overflow-x:auto;padding:6px 4px 10px;
+    border-radius:8px;box-shadow:inset 0 2px 10px rgba(0,0,0,.35)}
+  .rackRow{display:flex;gap:4px;padding-bottom:5px;border-bottom:4px solid rgba(0,0,0,.4);
+    box-shadow:0 1px 0 rgba(255,255,255,.12)} /* the wooden ledge under each shelf */
+  .cell{width:46px;height:62px;border-radius:8px;flex:0 0 auto;position:relative;
+    background:rgba(0,0,0,.22);box-shadow:inset 0 2px 6px rgba(0,0,0,.5)} /* empty socket */
+  .cell.hot{background:rgba(242,193,78,.25);box-shadow:0 0 12px rgba(242,193,78,.65), inset 0 2px 6px rgba(0,0,0,.4)}
+  .cell .tile{position:absolute;inset:0;margin:auto;box-shadow:0 3px 4px rgba(0,0,0,.45), inset 0 1px 0 #fff}
   #rackTools{display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;font-size:11px;color:#f3e6d2}
   #rackTools .btn{padding:6px 10px;font-size:12px;background:rgba(0,0,0,.28);color:#f3e6d2}
 
@@ -250,7 +244,6 @@
       <span>
         <button class="btn" onclick="sortRuns()">7·8·9</button>
         <button class="btn" onclick="sortGroups()">7·7·7</button>
-        <button class="btn" onclick="addGap()">＋ ␣</button>
       </span>
     </div>
     <div id="rackTiles"></div>
@@ -292,7 +285,7 @@ document.addEventListener('touchend', (e) => {
   if (now - lastTouch < 320) e.preventDefault();
   lastTouch = now;
 }, { passive: false });
-const APP_VERSION = 'v0.9.11';
+const APP_VERSION = 'v0.10.0';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -300,7 +293,7 @@ const STR = {
     create4:'Create table · 4 players', join:'Join table', code:'table code', resume:'Resume last game',
     waiting:'Table open — waiting for a 2nd player… share the code or ask a friend to hit Play now:', tableZone:'Table', chainZone:'Discards', stock:'Stock', trump:'Trump',
     draw:'Draw', takeChain:'Take from chain', chainWhenDraw:'Cut the chain instead of drawing: the tapped tile AND everything after it come to you', stage:'＋ Formation', meld:'Meld', discard:'Discard', clear:'Clear',
-    boardClose:'Close from board', rackHint:'Tap = select · Drag = arrange',
+    boardClose:'Close from board', rackHint:'Tap = select · Drag into any socket',
     refTitle:'You were dealt 3+ pairs', refBody:'You may refuse this game. The tiles are reshuffled and the next game counts double.',
     refuse:'Refuse the game', keep:'Keep this hand',
     exTitle:'Pair exchange', exBody:'Select one pair (two identical tiles) below to offer it in the secret exchange — or skip.',
@@ -324,7 +317,7 @@ const STR = {
     create4:'Creează masă · 4 jucători', join:'Intră la masă', code:'codul mesei', resume:'Continuă ultimul joc',
     waiting:'Masă deschisă — așteptăm al 2-lea jucător… dă codul cuiva sau să apese și el Joacă acum:', tableZone:'Masa', chainZone:'Șirul', stock:'Grămada', trump:'Atu',
     draw:'Trage', takeChain:'Taie din șir', chainWhenDraw:'Taie din șir în locul tragerii: piesa atinsă ȘI tot ce urmează după ea vin la tine', stage:'＋ Formație', meld:'Etalează', discard:'Aruncă', clear:'Anulează',
-    boardClose:'Închide pe tablă', rackHint:'Atinge = selectezi · Trage = aranjezi',
+    boardClose:'Închide pe tablă', rackHint:'Atinge = selectezi · Trage piesa în orice locaș',
     refTitle:'Ai primit 3+ duble', refBody:'Poți refuza jocul. Piesele se reamestecă, iar jocul următor e dublu.',
     refuse:'Refuz jocul', keep:'Păstrez mâna',
     exTitle:'Schimbul de duble', exBody:'Alege o dublă (două piese identice) pentru schimbul secret — sau sari peste.',
@@ -391,7 +384,7 @@ const snd = {
 let lastTurnWasMine = false;
 let selected = [];       // tile ids in selection order (= placement order)
 let staged = [];         // [[ids]] formations waiting to meld
-let rackOrder = [];      // local arrangement (ids)
+let rackSlots = [];      // slot grid: tileId or null, 2 shelves (row-major)
 let boardMode = false;   // board-close flow: staged groups + one closing tile
 
 function setConn(on){ const d = document.getElementById('connDot'); if (d) d.style.color = on ? 'var(--ok)' : 'var(--danger)'; }
@@ -519,13 +512,9 @@ function render(v){
     $('chain').innerHTML = '';
     $('stockCount').textContent = '–';
     if (v.myHand){
-      const ids = v.myHand.map(x => x.id);
-      rackOrder = rackOrder.filter(id => ids.includes(id) || id.startsWith('gap:'));
-      for (const id of ids) if (!rackOrder.includes(id)) rackOrder.push(id);
-      const byId = Object.fromEntries(v.myHand.map(x => [x.id, x]));
-      const rt = $('rackTiles'); rt.innerHTML = '';
-      rackOrder.forEach(id => { if (id.startsWith('gap:')) return; rt.appendChild(tileEl(byId[id], {})); });
-      staged = []; selected = []; renderStaging();
+      staged = []; selected = [];
+      renderRackFromHand(v.myHand);
+      renderStaging();
     }
     if (v.canRefuse && v.myHand){
       const wrap = $('refTiles'); wrap.innerHTML = '';
@@ -604,29 +593,61 @@ function render(v){
 
 function renderRack(v){
   const me = ME(v) >= 0 ? v.players[ME(v)] : { hand: [] };
-  const hand = me.hand || [];
-  // reconcile local order with server hand (gap tokens survive)
-  const ids = hand.map(x => x.id);
-  rackOrder = rackOrder.filter(id => ids.includes(id) || id.startsWith('gap:'));
-  for (const id of ids) if (!rackOrder.includes(id)) rackOrder.push(id);
-  selected = selected.filter(id => ids.includes(id));
-  staged = staged.map(g => g.filter(id => ids.includes(id))).filter(g => g.length);
-
-  const byId = Object.fromEntries(hand.map(x => [x.id, x]));
-  const rt = $('rackTiles'); rt.innerHTML='';
+  renderRackFromHand(me.hand || []);
+}
+function renderRackFromHand(hand){
   const stagedIds = staged.flat();
-  rackOrder.forEach(id => {
-    if (stagedIds.includes(id)) return; // staged tiles live in the tray only
-    let el;
-    if (id.startsWith('gap:')){
-      el = document.createElement('div');
-      el.className = 'tile gap'; el.dataset.id = id;
-    } else {
-      el = tileEl(byId[id], {selectable:true});
+  const ids = hand.map(x => x.id).filter(id => !stagedIds.includes(id));
+  // reconcile the grid with the hand: gone tiles vacate, new tiles take empty sockets
+  rackSlots = rackSlots.map(id => (id && ids.includes(id)) ? id : null);
+  const needCols = Math.max(12, Math.ceil((ids.length + 2) / 2));
+  while (rackSlots.length < needCols * 2) rackSlots.push(null);
+  for (const id of ids){
+    if (!rackSlots.includes(id)){
+      const i = rackSlots.indexOf(null);
+      if (i >= 0) rackSlots[i] = id; else rackSlots.push(id, null);
     }
-    attachTileHandlers(el);
-    rt.appendChild(el);
-  });
+  }
+  const cols = rackSlots.length / 2;
+  const byId = Object.fromEntries(hand.map(x => [x.id, x]));
+  const rt = $('rackTiles'); rt.innerHTML = '';
+  for (let r = 0; r < 2; r++){
+    const row = document.createElement('div'); row.className = 'rackRow';
+    for (let c = 0; c < cols; c++){
+      const idx = r * cols + c;
+      const cell = document.createElement('div');
+      cell.className = 'cell'; cell.dataset.slot = idx;
+      const id = rackSlots[idx];
+      if (id && byId[id]){
+        const el = tileEl(byId[id], {selectable:true});
+        attachTileHandlers(el);
+        cell.appendChild(el);
+      }
+      row.appendChild(cell);
+    }
+    rt.appendChild(row);
+  }
+}
+/** Drop a tile into any socket; occupied sockets shift their row to make room. */
+function dropOnSlot(tileId, slotIdx){
+  const from = rackSlots.indexOf(tileId);
+  if (from === -1 || from === slotIdx) return;
+  if (rackSlots[slotIdx] === null){
+    rackSlots[from] = null; rackSlots[slotIdx] = tileId;
+  } else {
+    const cols = rackSlots.length / 2;
+    const row = Math.floor(slotIdx / cols), start = row * cols, end = start + cols - 1;
+    rackSlots[from] = null;
+    let empty = -1;
+    for (let d = 1; d < cols; d++){
+      if (slotIdx + d <= end && rackSlots[slotIdx + d] === null){ empty = slotIdx + d; break; }
+      if (slotIdx - d >= start && rackSlots[slotIdx - d] === null){ empty = slotIdx - d; break; }
+    }
+    if (empty === -1){ rackSlots[from] = rackSlots[slotIdx]; rackSlots[slotIdx] = tileId; }
+    else if (empty > slotIdx){ for (let i = empty; i > slotIdx; i--) rackSlots[i] = rackSlots[i - 1]; rackSlots[slotIdx] = tileId; }
+    else { for (let i = empty; i < slotIdx; i++) rackSlots[i] = rackSlots[i + 1]; rackSlots[slotIdx] = tileId; }
+  }
+  renderRack(V);
 }
 
 function renderStaging(){
@@ -686,24 +707,16 @@ function runTimer(v){
 
 /* ================= selection, drag, sort ================= */
 function attachTileHandlers(el){
-  let sx=0, sy=0, dragging=false, ph=null, ox=0, oy=0;
-  const cleanup = () => {
+  let sx=0, sy=0, dragging=false, ox=0, oy=0, hotCell=null;
+  const clearHot = () => { if (hotCell){ hotCell.classList.remove('hot'); hotCell = null; } };
+  const cleanup = (drop) => {
     if (!dragging) return;
     dragging = false;
     el.classList.remove('dragging');
     el.style.cssText = '';
-    if (ph){ ph.parentNode.insertBefore(el, ph); ph.remove(); ph = null; }
-    if (el._gapTarget){
-      // the tile fell INTO a gap → the gap is consumed
-      const g = document.querySelector(`#rackTiles .tile[data-id="${el._gapTarget}"]`);
-      if (g) g.remove();
-      el._gapTarget = null;
-    }
-    const domIds = [...document.querySelectorAll('#rackTiles .tile')]
-      .map(x => x.dataset.id).filter(id => id !== '__ph');
-    const hidden = rackOrder.filter(id => !domIds.includes(id));
-    rackOrder = [...domIds, ...hidden];
-    renderRack(V);
+    if (drop && hotCell) dropOnSlot(el.dataset.id, +hotCell.dataset.slot);
+    else renderRack(V);
+    clearHot();
   };
   el.addEventListener('pointerdown', (e) => {
     sx = e.clientX; sy = e.clientY;
@@ -715,72 +728,29 @@ function attachTileHandlers(el){
       dragging = true;
       const r = el.getBoundingClientRect();
       ox = e.clientX - r.left; oy = e.clientY - r.top;
-      ph = document.createElement('div');
-      ph.className = 'tile gap'; ph.dataset.id = '__ph';
-      el.parentNode.insertBefore(ph, el);
       el.classList.add('dragging');
       el.style.position = 'fixed'; el.style.zIndex = 99; el.style.margin = '0';
       el.style.width = r.width + 'px'; el.style.height = r.height + 'px';
       el.style.left = r.left + 'px'; el.style.top = r.top + 'px';
     }
     if (!dragging) return;
-    // the tile rides under the finger — free movement in any direction
     el.style.left = (e.clientX - ox) + 'px';
     el.style.top  = (e.clientY - oy) + 'px';
     const stack = document.elementsFromPoint(e.clientX, e.clientY);
-    let target = null;
+    let cell = null;
     for (const n of stack){
-      const hit = n.closest ? n.closest('#rackTiles .tile') : null;
-      if (hit && hit !== el && hit !== ph){ target = hit; break; }
+      const hit = n.closest ? n.closest('#rackTiles .cell') : null;
+      if (hit){ cell = hit; break; }
     }
-    if (target){
-      const r = target.getBoundingClientRect();
-      // hysteresis: only flip sides past 62% of the tile, and only if the
-      // slot actually changed — kills the wrap-reflow jitter
-      const x = e.clientX - r.left;
-      let before;
-      if (x < r.width * 0.38) before = true;
-      else if (x > r.width * 0.62) before = false;
-      else return;
-      // hovering a GAP: the tile will land IN it, consuming it
-      document.querySelectorAll('#rackTiles .tile.gap.hot').forEach(g => g.classList.remove('hot'));
-      if (target.dataset.id.startsWith('gap:')){
-        if (el._lastSlot !== 'gap' + target.dataset.id){
-          el._lastSlot = 'gap' + target.dataset.id;
-          el._gapTarget = target.dataset.id;
-          target.classList.add('hot');
-          target.parentNode.insertBefore(ph, target);
-        }
-        return;
-      }
-      el._gapTarget = null;
-      const slot = target.dataset.id + (before ? ':b' : ':a');
-      if (el._lastSlot === slot) return;
-      el._lastSlot = slot;
-      target.parentNode.insertBefore(ph, before ? target : target.nextSibling);
-    } else {
-      el._gapTarget = null;
-      // over the rack but not over any tile → the empty lower shelf
-      const rt = document.getElementById('rackTiles');
-      const rr = rt.getBoundingClientRect();
-      if (e.clientX > rr.left && e.clientX < rr.right && e.clientY > rr.top && e.clientY < rr.bottom){
-        if (el._lastSlot !== 'end'){ el._lastSlot = 'end'; rt.appendChild(ph); }
-      }
-    }
+    if (cell !== hotCell){ clearHot(); if (cell){ hotCell = cell; cell.classList.add('hot'); } }
   });
   el.addEventListener('pointerup', () => {
-    el._lastSlot = null;
-    if (dragging) cleanup();
+    if (dragging) cleanup(true);
     else toggleSelect(el.dataset.id);
   });
-  el.addEventListener('pointercancel', cleanup);
+  el.addEventListener('pointercancel', () => cleanup(false));
 }
-let gapSeq = 0;
-function addGap(){ rackOrder.push('gap:' + (++gapSeq)); renderRack(V); }
 function toggleSelect(id){
-  if (id.startsWith('gap:')){ // tapping a gap removes it
-    rackOrder = rackOrder.filter(x => x !== id); renderRack(V); return;
-  }
   const g = staged.findIndex(grp => grp.includes(id));
   if (g >= 0){ staged.splice(g, 1); renderRack(V); renderStaging(); renderActions(V); return; }
   const i = selected.indexOf(id);
@@ -788,27 +758,30 @@ function toggleSelect(id){
   renderRack(V); renderStaging(); renderActions(V);
 }
 function tileData(id){ const m = ME(V) >= 0 ? V.players[ME(V)] : {hand:[]}; return (m.hand||[]).find(x => x.id === id); }
+function sortedFill(cmp){
+  const ids = rackSlots.filter(Boolean);
+  ids.sort(cmp);
+  rackSlots = rackSlots.map(() => null);
+  ids.forEach((id, i) => rackSlots[i] = id);
+  renderRack(V);
+}
 function sortRuns(){ // color, then number (1 low)
-  rackOrder = rackOrder.filter(id => !id.startsWith('gap:'));
-  rackOrder.sort((a,b) => {
+  sortedFill((a,b) => {
     const A = tileData(a), B = tileData(b);
     if (A.isJoker !== B.isJoker) return A.isJoker ? 1 : -1;
     if (A.isJoker) return 0;
     if (A.color !== B.color) return A.color.localeCompare(B.color);
     return A.number - B.number;
   });
-  renderRack(V);
 }
 function sortGroups(){ // number, then color
-  rackOrder = rackOrder.filter(id => !id.startsWith('gap:'));
-  rackOrder.sort((a,b) => {
+  sortedFill((a,b) => {
     const A = tileData(a), B = tileData(b);
     if (A.isJoker !== B.isJoker) return A.isJoker ? 1 : -1;
     if (A.isJoker) return 0;
     if (A.number !== B.number) return A.number - B.number;
     return A.color.localeCompare(B.color);
   });
-  renderRack(V);
 }
 
 /* ================= game actions ================= */
