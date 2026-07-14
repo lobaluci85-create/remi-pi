@@ -112,12 +112,14 @@
     border-top:3px solid #55351a; padding:10px 8px calc(12px + env(safe-area-inset-bottom));
     box-shadow:0 -6px 18px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.25);
   }
-  #rackTiles{display:flex;flex-direction:column;gap:10px;overflow-x:auto;padding:6px 4px 10px;
+  #rackTiles{display:flex;flex-direction:column;gap:10px;overflow:hidden;padding:6px 4px 10px;
     border-radius:8px;box-shadow:inset 0 2px 10px rgba(0,0,0,.35)}
   .rackRow{display:flex;gap:4px;padding-bottom:5px;border-bottom:4px solid rgba(0,0,0,.4);
     box-shadow:0 1px 0 rgba(255,255,255,.12)} /* the wooden ledge under each shelf */
-  .cell{width:46px;height:62px;border-radius:8px;flex:0 0 auto;position:relative;
+  .cell{width:var(--cw,44px);height:calc(var(--cw,44px)*1.36);border-radius:8px;flex:0 0 auto;position:relative;
     background:rgba(0,0,0,.22);box-shadow:inset 0 2px 6px rgba(0,0,0,.5)} /* empty socket */
+  .cell .tile{width:100%;height:100%;font-size:calc(var(--cw,44px)*.48)}
+  .cell .tile .pip{font-size:calc(var(--cw,44px)*.2)}
   .cell.hot{background:rgba(242,193,78,.25);box-shadow:0 0 12px rgba(242,193,78,.65), inset 0 2px 6px rgba(0,0,0,.4)}
   .cell .tile{position:absolute;inset:0;margin:auto;box-shadow:0 3px 4px rgba(0,0,0,.45), inset 0 1px 0 #fff}
   #rackTools{display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;font-size:11px;color:#f3e6d2}
@@ -285,7 +287,7 @@ document.addEventListener('touchend', (e) => {
   if (now - lastTouch < 320) e.preventDefault();
   lastTouch = now;
 }, { passive: false });
-const APP_VERSION = 'v0.10.0';
+const APP_VERSION = 'v0.10.1';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -512,7 +514,7 @@ function render(v){
     $('chain').innerHTML = '';
     $('stockCount').textContent = '–';
     if (v.myHand){
-      staged = []; selected = [];
+      staged = []; selected = []; rackSlots = [];
       renderRackFromHand(v.myHand);
       renderStaging();
     }
@@ -600,8 +602,17 @@ function renderRackFromHand(hand){
   const ids = hand.map(x => x.id).filter(id => !stagedIds.includes(id));
   // reconcile the grid with the hand: gone tiles vacate, new tiles take empty sockets
   rackSlots = rackSlots.map(id => (id && ids.includes(id)) ? id : null);
-  const needCols = Math.max(12, Math.ceil((ids.length + 2) / 2));
-  while (rackSlots.length < needCols * 2) rackSlots.push(null);
+  const needCols = Math.max(10, Math.ceil((ids.length + 2) / 2));
+  if (rackSlots.length === 0){
+    rackSlots = Array(needCols * 2).fill(null);
+  } else {
+    const oc = rackSlots.length / 2;
+    if (needCols > oc){ // grow row by row, keeping every tile in its socket
+      const r0 = rackSlots.slice(0, oc), r1 = rackSlots.slice(oc);
+      const pad = Array(needCols - oc).fill(null);
+      rackSlots = [...r0, ...pad, ...r1, ...pad];
+    }
+  }
   for (const id of ids){
     if (!rackSlots.includes(id)){
       const i = rackSlots.indexOf(null);
@@ -611,6 +622,10 @@ function renderRackFromHand(hand){
   const cols = rackSlots.length / 2;
   const byId = Object.fromEntries(hand.map(x => [x.id, x]));
   const rt = $('rackTiles'); rt.innerHTML = '';
+  // cell size fits ALL columns on screen — no tile ever off-view
+  const avail = rt.clientWidth || (window.innerWidth - 24);
+  const cw = Math.max(26, Math.min(46, Math.floor((avail - 8 - (cols - 1) * 4) / cols)));
+  rt.style.setProperty('--cw', cw + 'px');
   for (let r = 0; r < 2; r++){
     const row = document.createElement('div'); row.className = 'rackRow';
     for (let c = 0; c < cols; c++){
@@ -740,7 +755,8 @@ function attachTileHandlers(el){
     let cell = null;
     for (const n of stack){
       const hit = n.closest ? n.closest('#rackTiles .cell') : null;
-      if (hit){ cell = hit; break; }
+      // the dragged tile still lives inside its ORIGIN cell — never target it
+      if (hit && !hit.contains(el)){ cell = hit; break; }
     }
     if (cell !== hotCell){ clearHot(); if (cell){ hotCell = cell; cell.classList.add('hot'); } }
   });
@@ -887,6 +903,7 @@ function markPair(){
   hide('mExchange');
 }
 function showScores(v){
+  rackSlots = []; // new hand starts with a fresh board
   const bySeat = {}; (v.totals||[]).forEach(x => bySeat[x.seat] = x);
   const rows = [`<tr><th>${t('player')}</th><th>${t('hand')}</th><th>${t('tableTotal')}</th></tr>`];
   (v.scores||[]).forEach(s => {
