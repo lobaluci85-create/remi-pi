@@ -23,7 +23,7 @@ function viewFor(table, seat) {
     playerCount: table.playerCount,
     options: table.options,
     totals: table.seats
-      .map((st, i) => st && { seat: i, points: st.points, hands: st.handsPlayed, connected: st.connected, waiting: !!st.waiting })
+      .map((st, i) => st && { seat: i, name: st.name || null, points: st.points, hands: st.handsPlayed, connected: st.connected, waiting: !!st.waiting })
       .filter(Boolean),
   };
 
@@ -44,6 +44,7 @@ function viewFor(table, seat) {
     return {
       index: i,
       tableSeat,
+      name: table.seats[tableSeat] ? (table.seats[tableSeat].name || null) : null,
       me: i === myIndex,
       meldedPoints,
       // opponents' counts stay hidden until the "final tiles" zone (≤3)
