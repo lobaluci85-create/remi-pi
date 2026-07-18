@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { WebSocketServer } = require('ws');
 const { Protocol } = require('./protocol');
+const { Profiles } = require('./db');
+const { verifyPiToken } = require('./piauth');
 const { TIMING, TABLE_STATE } = require('./table');
 
 const PORT = process.env.PORT || 8080;
@@ -31,7 +33,32 @@ function send(ws, payload) {
   if (ws && ws.readyState === 1) ws.send(JSON.stringify(payload));
 }
 
+function recordFinishedHands(broadcasts) {
+  const seen = new Set();
+  for (const b of broadcasts || []) {
+    if (seen.has(b.tableId)) continue;
+    seen.add(b.tableId);
+    const entry = protocol.tables.get(b.tableId);
+    if (!entry || entry.table.state !== TABLE_STATE.FINISHED) continue;
+    const t = entry.table;
+    if (entry.recordedHand === t.handsDealt) continue; // already counted
+    entry.recordedHand = t.handsDealt;
+    for (const sc of t.scores || []) {
+      const seatIdx = t.handSeats ? t.handSeats[sc.player] : sc.player;
+      const seatRec = t.seats[seatIdx];
+      if (!seatRec || !seatRec.playerId || !seatRec.playerId.startsWith('pi:')) continue;
+      profiles.recordHandResult({
+        uid: seatRec.playerId,
+        username: seatRec.name,
+        points: sc.total,
+        won: t.engine && t.engine.winner !== null && t.handSeats[t.engine.winner] === seatIdx,
+      }).catch((e) => console.error('[profiles]', e.message));
+    }
+  }
+}
+
 function deliver(broadcasts) {
+  recordFinishedHands(broadcasts);
   for (const b of broadcasts) {
     const seatMap = connections.get(b.tableId);
     const ws = seatMap && seatMap.get(b.seat);
