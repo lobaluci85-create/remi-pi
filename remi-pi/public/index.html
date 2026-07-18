@@ -166,6 +166,8 @@
   <path d="M21 70 L26.5 75.5 L32 70 L37.5 75.5 L43 70" fill="none" stroke="#1a6df0" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
 </svg><small data-i18n="tagline">CLASSIC TILE RUMMY · ON PI NETWORK</small></div>
   <div class="panel">
+    <button class="btn" id="piLoginBtn" style="display:none;background:var(--pi);color:#fff" onclick="piLogin()">𝜋 Sign in with Pi</button>
+    <div id="piStatus" style="display:none;color:var(--warn);font-size:12px;margin:2px 0"></div>
     <button class="btn" style="background:var(--gold);color:#2a2005;font-size:17px" onclick="quickMatch()" data-i18n="playNow">▶ Play now</button>
     <button class="btn primary" onclick="createTable(2)" data-i18n="create2">Create table · 2 players</button>
     <button class="btn primary" onclick="createTable(3)" data-i18n="create3">Create table · 3 players</button>
@@ -296,7 +298,7 @@ document.addEventListener('touchend', (e) => {
   if (now - lastTouch < 320) e.preventDefault();
   lastTouch = now;
 }, { passive: false });
-const APP_VERSION = 'v0.11.0';
+const APP_VERSION = 'v0.11.1';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -360,19 +362,28 @@ function toggleLang(){ lang = lang === 'en' ? 'ro' : 'en'; localStorage.setItem(
 /* ================= connection ================= */
 let ws, tableId, token, seat, V = null;
 /* --- Pi identity --- */
-let piUser = null, piAccessToken = null;
-async function piInit(){
-  if (!window.Pi) return; // normal browser — play as guest
+let piUser = null, piAccessToken = null, piReady = false;
+function piStatus(msg){ const el = document.getElementById('piStatus'); if (el){ el.textContent = msg; el.style.display = msg ? '' : 'none'; } }
+async function piLogin(){
+  if (!window.Pi){ piStatus('Pi SDK not loaded — open in Pi Browser'); return; }
   try {
-    Pi.init({ version: '2.0' });
+    if (!piReady){ Pi.init({ version: '2.0' }); piReady = true; }
+    piStatus('𝜋 authenticating…');
     const auth = await Pi.authenticate(['username'], () => {});
     piAccessToken = auth.accessToken;
     piUser = auth.user; // {uid, username}
     const b = document.getElementById('piBadge');
     if (b){ b.textContent = '𝜋 ' + piUser.username; b.style.display = ''; }
-  } catch(e){ console.log('Pi auth skipped:', e && e.message); }
+    const lb = document.getElementById('piLoginBtn'); if (lb) lb.style.display = 'none';
+    piStatus('');
+    sendPiAuth();
+  } catch(e){
+    piStatus('𝜋 auth error: ' + ((e && e.message) || e));
+  }
 }
-piInit();
+// auto-attempt shortly after load (SDK script may still be arriving)
+setTimeout(piLogin, 600);
+setTimeout(() => { if (!piUser) { const lb = document.getElementById('piLoginBtn'); if (lb && window.Pi) lb.style.display = ''; } }, 2500);
 function sendPiAuth(){
   if (piAccessToken && ws && ws.readyState === 1){
     ws.send(JSON.stringify({ type: 'piAuth', accessToken: piAccessToken }));
