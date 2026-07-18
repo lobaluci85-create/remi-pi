@@ -9,6 +9,7 @@ const { WebSocketServer } = require('ws');
 const { Protocol } = require('./protocol');
 const { Profiles } = require('./db');
 const { verifyPiToken } = require('./piauth');
+const profiles = new Profiles();
 const { TIMING, TABLE_STATE } = require('./table');
 
 const PORT = process.env.PORT || 8080;
@@ -88,6 +89,11 @@ function reschedule(tableId) {
 }
 
 const httpServer = http.createServer((req, res) => {
+  // Pi domain verification: serve the validation key as plain text
+  if (req.url === '/validation-key.txt') {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    return res.end(process.env.VALIDATION_KEY || '');
+  }
   // static hosting: game UI at /, debug console at /debug.html
   const file = req.url === '/' ? 'index.html' : req.url.slice(1);
   const full = path.join(__dirname, '..', 'public', path.basename(file));
@@ -106,6 +112,38 @@ wss.on('connection', (ws) => {
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return send(ws, { type: 'error', message: 'Bad JSON' }); }
+
+    // --- Pi authentication: verify the token, remember who this socket is ---
+    if (msg.type === 'piAuth') {
+      verifyPiToken(msg.accessToken)
+        .then(async (user) => {
+          ws.piUser = user;
+          const profile = await profiles.touch(`pi:${user.uid}`, user.username);
+          send(ws, { type: 'piAuthOk', username: user.username, profile });
+        })
+        .catch((e) => send(ws, { type: 'piAuthFailed', message: e.message }));
+      return;
+    }
+
+    // --- career profile of a seated player (tap on their card) ---
+    if (msg.type === 'profile') {
+      const entry = protocol.tables.get(msg.tableId);
+      const seatRec = entry && entry.table.seats[msg.seat];
+      if (seatRec && seatRec.playerId && String(seatRec.playerId).startsWith('pi:')) {
+        profiles.getProfile(seatRec.playerId)
+          .then((profile) => send(ws, { type: 'profileInfo', seat: msg.seat, profile }))
+          .catch(() => send(ws, { type: 'profileInfo', seat: msg.seat, profile: null }));
+      } else {
+        send(ws, { type: 'profileInfo', seat: msg.seat, profile: null });
+      }
+      return;
+    }
+
+    // authenticated Pi users play under their Pi identity everywhere
+    if (ws.piUser) {
+      msg.playerId = `pi:${ws.piUser.uid}`;
+      msg.displayName = ws.piUser.username;
+    }
 
     try {
       const { reply, broadcasts } = protocol.handle(msg);
