@@ -1,6 +1,6 @@
 {
   "name": "remi-pi",
-  "version": "0.8.0",
+  "version": "0.11.0",
   "description": "Remi Etalat game engine for Pi Network \u2014 Phase 1",
   "main": "src/setup.js",
   "scripts": {
@@ -10,6 +10,7 @@
   "license": "UNLICENSED",
   "private": true,
   "dependencies": {
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "pg": "^8"
   }
 }
