@@ -9,6 +9,7 @@ const { WebSocketServer } = require('ws');
 const { Protocol } = require('./protocol');
 const { Profiles } = require('./db');
 const { verifyPiToken } = require('./piauth');
+const pages = require('./pages');
 const profiles = new Profiles();
 const { TIMING, TABLE_STATE } = require('./table');
 
@@ -89,6 +90,15 @@ function reschedule(tableId) {
 }
 
 const httpServer = http.createServer((req, res) => {
+  // legal pages required for Pi Ecosystem Listing
+  if (req.url === '/privacy' || req.url === '/privacy.html') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(pages.PRIVACY);
+  }
+  if (req.url === '/terms' || req.url === '/terms.html') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(pages.TERMS);
+  }
   // Pi domain verification: serve the validation key as plain text
   if (req.url === '/validation-key.txt') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
