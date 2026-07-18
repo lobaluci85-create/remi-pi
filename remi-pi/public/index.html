@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>REMI 3,14</title>
+<script src="https://sdk.minepi.com/pi-sdk.js"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg viewBox='0 0 64 88' xmlns='http://www.w3.org/2000/svg'%3E%3Crect x='2' y='2' width='60' height='84' rx='9' fill='%23fbf5e4' stroke='%23c9bfa6' stroke-width='3'/%3E%3Cpath d='M14 40 Q10 18 22 26 Q26 12 32 24 Q38 12 42 26 Q54 18 50 40 Z' fill='%239a6bff'/%3E%3Ccircle cx='32' cy='50' r='15' fill='%23fdf9ee' stroke='%23141519' stroke-width='3'/%3E%3Ccircle cx='26.5' cy='47' r='2.5' fill='%23141519'/%3E%3Ccircle cx='37.5' cy='47' r='2.5' fill='%23141519'/%3E%3Cpath d='M25 54 Q32 61 39 54' fill='none' stroke='%23e02440' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
   :root{
@@ -142,7 +143,8 @@
 
 <!-- ================= LOBBY ================= -->
 <div class="screen active" id="lobby">
-  <div class="brand">REMI <b>3,14</b> <svg class="jollyTile big" viewBox="0 0 64 88" xmlns="http://www.w3.org/2000/svg" aria-label="REMI 3,14 jolly">
+  <div id="piBadge" style="display:none;position:fixed;top:12px;left:12px;color:var(--gold);font-weight:800;font-size:13px"></div>
+<div class="brand">REMI <b>3,14</b> <svg class="jollyTile big" viewBox="0 0 64 88" xmlns="http://www.w3.org/2000/svg" aria-label="REMI 3,14 jolly">
   <rect x="2" y="2" width="60" height="84" rx="9" fill="#fbf5e4" stroke="#c9bfa6" stroke-width="2.5"/>
   <rect x="5.5" y="5.5" width="53" height="77" rx="6" fill="none" stroke="#e8dfc8" stroke-width="1.2"/>
   <!-- corner pips: top-left and bottom-right, aligned like a real tile -->
@@ -269,6 +271,13 @@
   <button class="btn ghost" onclick="hide('mExchange')" data-i18n="skip">Skip</button>
 </div></div>
 
+<div class="modal" id="mProfile"><div class="panel">
+  <h3 id="profName"></h3>
+  <p id="profTable" style="color:var(--muted)"></p>
+  <p id="profCareer"></p>
+  <div id="profBadges"></div>
+  <button class="btn primary" onclick="hide('mProfile')">OK</button>
+</div></div>
 <div class="modal" id="mScores"><div class="panel">
   <h3 id="scoreTitle"></h3>
   <table class="scores" id="scoreTable"></table>
@@ -287,7 +296,7 @@ document.addEventListener('touchend', (e) => {
   if (now - lastTouch < 320) e.preventDefault();
   lastTouch = now;
 }, { passive: false });
-const APP_VERSION = 'v0.10.1';
+const APP_VERSION = 'v0.11.0';
 /* ================= i18n ================= */
 const STR = {
   en: {
@@ -311,7 +320,7 @@ const STR = {
     playNow:'▶ Play now', leave:'Leave', leaveSure:'Leave this table? Your table points will be lost.',
     watching:'👁 Watching — you join at the next hand', hand:'Hand', tableTotal:'Table',
     nextHandSoon:'next hand in ~5s', again:'Leave table',
-    tablePts:'table pts', stay:'✓ Stay at the table', returnTile:'↩ Put the tile back', tailHint:'Meld the cut tile NOW — the rest of the chain unlocks with it', trumpConfirm:'Take the trump? You MUST meld with it and close this very turn!', handsPlayed:'hands', careerSoon:'career stats arrive with Pi profiles',
+    tablePts:'table pts', career:'Career', stay:'✓ Stay at the table', returnTile:'↩ Put the tile back', tailHint:'Meld the cut tile NOW — the rest of the chain unlocks with it', trumpConfirm:'Take the trump? You MUST meld with it and close this very turn!', handsPlayed:'hands', careerSoon:'career stats arrive with Pi profiles',
     tableGone:'This table no longer exists (server restarted). Back to the lobby…',
   },
   ro: {
@@ -335,7 +344,7 @@ const STR = {
     playNow:'▶ Joacă acum', leave:'Pleacă', leaveSure:'Pleci de la masă? Punctele tale de la masa asta se pierd.',
     watching:'👁 Privești — intri la mâna următoare', hand:'Mâna', tableTotal:'Masa',
     nextHandSoon:'mâna următoare în ~5 secunde', again:'Pleacă de la masă',
-    tablePts:'pct masă', stay:'✓ Rămân la masă', returnTile:'↩ Pun piesa înapoi', tailHint:'Etalează piesa tăiată ACUM — restul șirului se deblochează odată cu ea', trumpConfirm:'Iei atu-ul? Trebuie să-l etalezi și să ÎNCHIZI chiar în tura asta!', handsPlayed:'mâini', careerSoon:'statisticile totale vin cu profilurile Pi',
+    tablePts:'pct masă', career:'Carieră', stay:'✓ Rămân la masă', returnTile:'↩ Pun piesa înapoi', tailHint:'Etalează piesa tăiată ACUM — restul șirului se deblochează odată cu ea', trumpConfirm:'Iei atu-ul? Trebuie să-l etalezi și să ÎNCHIZI chiar în tura asta!', handsPlayed:'mâini', careerSoon:'statisticile totale vin cu profilurile Pi',
     tableGone:'Masa nu mai există (serverul a repornit). Înapoi la lobby…',
   }
 };
@@ -350,6 +359,25 @@ function toggleLang(){ lang = lang === 'en' ? 'ro' : 'en'; localStorage.setItem(
 
 /* ================= connection ================= */
 let ws, tableId, token, seat, V = null;
+/* --- Pi identity --- */
+let piUser = null, piAccessToken = null;
+async function piInit(){
+  if (!window.Pi) return; // normal browser — play as guest
+  try {
+    Pi.init({ version: '2.0' });
+    const auth = await Pi.authenticate(['username'], () => {});
+    piAccessToken = auth.accessToken;
+    piUser = auth.user; // {uid, username}
+    const b = document.getElementById('piBadge');
+    if (b){ b.textContent = '𝜋 ' + piUser.username; b.style.display = ''; }
+  } catch(e){ console.log('Pi auth skipped:', e && e.message); }
+}
+piInit();
+function sendPiAuth(){
+  if (piAccessToken && ws && ws.readyState === 1){
+    ws.send(JSON.stringify({ type: 'piAuth', accessToken: piAccessToken }));
+  }
+}
 /* --- sound: tiny synth, no assets --- */
 let soundOn = localStorage.getItem('remi.sound') !== 'off';
 let AC = null;
@@ -404,7 +432,7 @@ document.addEventListener('visibilitychange', () => {
 function connect(cb){
   if (ws && ws.readyState === 1) return cb();
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
-  ws.onopen = () => { setConn(true); cb(); };
+  ws.onopen = () => { setConn(true); sendPiAuth(); cb(); };
   ws.onclose = scheduleReconnect;
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
@@ -417,6 +445,8 @@ function connect(cb){
       document.getElementById('waiting').style.display = 'block';
       document.getElementById('waitCode').textContent = tableId;
     }
+    if (m.type === 'profileInfo'){ fillProfile(m); }
+    if (m.type === 'piAuthOk'){ console.log('Pi identity verified:', m.username); }
     if (m.type === 'error'){
       if (/Unknown table|Invalid token/.test(m.message)){
         localStorage.removeItem('remi.session');
@@ -439,7 +469,7 @@ function quickMatch(){
   if (saved){ tableId = saved.tableId; token = saved.token; sendMsg({type:'rejoin', tableId, token}); return; }
   joining = true;
   setTimeout(() => joining = false, 4000);
-  sendMsg({type:'quickMatch', name: clientId()});
+  sendMsg({type:'quickMatch', name: clientId(), displayName: piUser ? piUser.username : null});
 }
 function clientId(){
   let id = localStorage.getItem('remi.clientId');
@@ -488,7 +518,7 @@ function render(v){
     const d = document.createElement('div');
     d.className = 'opp' + (v.currentPlayer === p.index ? ' turn' : '') +
       (p.eliminated || !p.connected ? ' gone' : '') + (p.hasMelded ? ' melded' : '');
-    const label = p.me ? t('you') : 'P' + p.tableSeat;
+    const label = p.me ? (p.name || t('you')) : (p.name || 'P' + p.tableSeat);
     const count = p.handCount === null ? '▮▮▮' : `<b style="color:var(--warn)">${p.handCount}</b> ▮`;
     const tot = (v.totals || []).find(x => x.seat === p.tableSeat);
     const atu = v.trumpHolderIndex === p.index ? ' <span style="color:var(--gold);font-weight:800">ATU+50</span>' : '';
@@ -496,7 +526,7 @@ function render(v){
     d.innerHTML = `<div class="av">${label[0]}</div>
       <div>${label}${atu}<br>${p.me ? '<b>'+p.handCount+'</b> ▮' : count} · ${pts}</div>
       <span class="meld-dot"></span>`;
-    d.onclick = () => toast(`${label}: Σ${tot ? tot.points : 0} ${t('tablePts')} · ${tot ? tot.hands : 0} ${t('handsPlayed')} — ${t('careerSoon')}`);
+    d.onclick = () => openProfile(p.tableSeat, label, tot);
     opps.appendChild(d);
   });
   if (v.spectator){
@@ -562,8 +592,9 @@ function render(v){
   fzT.innerHTML=''; fzM.innerHTML='';
   (v.table || []).forEach((f) => {
     const row = document.createElement('div'); row.className='formation'; row.dataset.index=f.index;
-    const ownerSeat = v.players[f.owner] ? v.players[f.owner].tableSeat : f.owner;
-    row.innerHTML = `<span class="fowner">${f.owner===ME(v)?t('you'):'P'+ownerSeat}</span>`;
+    const ownerP = v.players[f.owner] || {};
+    const ownerLabel = f.owner === ME(v) ? t('you') : (ownerP.name || 'P' + (ownerP.tableSeat ?? f.owner));
+    row.innerHTML = `<span class="fowner">${ownerLabel}</span>`;
     f.tiles.forEach(x => row.appendChild(tileEl(x, {small:true})));
     row.onclick = () => tapFormation(f.index);
     (f.owner === ME(V) ? fzM : fzT).appendChild(row);
@@ -865,6 +896,8 @@ function trySeq(list, firstError){
   const onMsg = (e) => {
     const m = JSON.parse(e.data);
     if (m.type === 'ok'){ ws.removeEventListener('message', onMsg); }
+    if (m.type === 'profileInfo'){ fillProfile(m); }
+    if (m.type === 'piAuthOk'){ console.log('Pi identity verified:', m.username); }
     if (m.type === 'error'){
       ws.removeEventListener('message', onMsg);
       if (rest.length) trySeq(rest, firstError || m.message);
@@ -878,6 +911,32 @@ function trySeq(list, firstError){
 function renderWaiting(v){
   document.getElementById('waiting').style.display = 'block';
   document.getElementById('waitCode').textContent = tableId + (v.totals && v.totals.length ? ` · ${v.totals.length}/4` : '');
+}
+/* ================= profile popup ================= */
+const BADGE_META = {
+  rookie:{icon:'🂠',en:'Rookie',ro:'Ucenic'}, regular:{icon:'🀄',en:'Regular',ro:'Jucător de club'},
+  steady:{icon:'✋',en:'Steady Hand',ro:'Mână sigură'}, meldmaster:{icon:'👑',en:'Meld Master',ro:'Maestrul etalării'},
+  legend:{icon:'🏆',en:'Legend',ro:'Legendă de club'},
+};
+let profileWanted = null;
+function openProfile(seatNo, label, tot){
+  profileWanted = seatNo;
+  $('profName').textContent = label;
+  $('profTable').textContent = `Σ${tot ? tot.points : 0} ${t('tablePts')} · ${tot ? tot.hands : 0} ${t('handsPlayed')}`;
+  $('profCareer').textContent = '…';
+  $('profBadges').innerHTML = '';
+  show('mProfile');
+  sendMsg({ type: 'profile', tableId, seat: seatNo });
+}
+function fillProfile(m){
+  if (m.seat !== profileWanted) return;
+  if (!m.profile){ $('profCareer').textContent = t('careerSoon'); return; }
+  $('profCareer').textContent =
+    `${t('career')}: ${m.profile.careerPoints} pts · ${m.profile.handsPlayed} ${t('handsPlayed')} · ${m.profile.wins} 🏆`;
+  $('profBadges').innerHTML = (m.profile.badges || []).map(id => {
+    const b = BADGE_META[id]; if (!b) return '';
+    return `<span style="background:rgba(242,193,78,.15);border:1px solid var(--gold);border-radius:8px;padding:3px 8px;margin:2px;display:inline-block">${b.icon} ${lang==='ro'?b.ro:b.en}</span>`;
+  }).join('');
 }
 /* ================= exchange & refusal & scores ================= */
 function refuse(){ sendMsg({type:'refuse', tableId, token}); hide('mRefusal'); }
