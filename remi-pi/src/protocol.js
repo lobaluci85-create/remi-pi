@@ -60,7 +60,8 @@ class Protocol {
 
       case 'joinTable': {
         const entry = this.entry(msg.tableId);
-        const { seat, restored } = entry.table.join(msg.name || `player-${entry.tokens.size}`);
+        const { seat, restored } = entry.table.join(
+          msg.playerId || msg.name || `player-${entry.tokens.size}`, msg.displayName || null);
         const token = crypto.randomUUID();
         entry.tokens.set(token, seat);
         void restored;
@@ -103,7 +104,8 @@ class Protocol {
           this.tables.set(tableId, { table, tokens: new Map() });
         }
         const entry = this.entry(tableId);
-        const { seat } = entry.table.join(msg.name || `player-${Date.now() % 1000}`);
+        const { seat } = entry.table.join(
+          msg.playerId || msg.name || `player-${Date.now() % 1000}`, msg.displayName || null);
         const token = crypto.randomUUID();
         entry.tokens.set(token, seat);
         return {
