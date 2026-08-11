@@ -10,6 +10,7 @@ const { Protocol } = require('./protocol');
 const { Profiles } = require('./db');
 const { verifyPiToken } = require('./piauth');
 const pages = require('./pages');
+const { TablePersistence } = require('./persist');
 const profiles = new Profiles();
 const { TIMING, TABLE_STATE } = require('./table');
 
@@ -20,6 +21,24 @@ process.on('uncaughtException', (e) => console.error('[uncaught]', e));
 process.on('unhandledRejection', (e) => console.error('[unhandled]', e));
 const safe = (fn) => { try { return fn(); } catch (e) { console.error('[timer]', e.message); } };
 const protocol = new Protocol();
+const persistence = new TablePersistence(protocol);
+
+// bring back tables that were live when the server last stopped
+persistence.restore()
+  .then((n) => { if (n) console.log(`[persist] restored ${n} table(s)`); })
+  .catch((e) => console.error('[persist] restore failed:', e.message));
+
+// save everything on the way out (deploys send SIGTERM)
+let shuttingDown = false;
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try { await persistence.saveAll(); console.log('[persist] tables saved'); }
+    catch (e) { console.error('[persist] save failed:', e.message); }
+    process.exit(0);
+  });
+}
 
 // connection registry: tableId → seat → ws
 const connections = new Map();
@@ -61,6 +80,7 @@ function recordFinishedHands(broadcasts) {
 
 function deliver(broadcasts) {
   recordFinishedHands(broadcasts);
+  for (const b of broadcasts || []) persistence.touch(b.tableId);
   for (const b of broadcasts) {
     const seatMap = connections.get(b.tableId);
     const ws = seatMap && seatMap.get(b.seat);
